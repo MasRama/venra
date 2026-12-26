@@ -1,0 +1,9 @@
+#!/bin/sh
+# The checks a pull request must pass, except the comparison with the original Nara (tests/parity.sh).
+set -eu
+cd "$(dirname "$0")/.."
+PATH="$HOME/.blood/bin:$PATH"
+export PATH
+blood check
+blood test
+tests/new-app.sh

@@ -1,0 +1,43 @@
+#!/bin/bash
+# Starts an application with the venra command on the current commit, then checks, tests and runs it.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/.." && pwd)"
+port="${PORT:-5614}"
+dir="$(mktemp -d)"
+server=
+# shellcheck disable=SC2329 # the trap below calls it
+finish() {
+    if [ -n "$server" ]; then kill "$server" 2>/dev/null || true; fi
+    rm -rf "${dir:?}"
+}
+trap finish EXIT
+# A hook's git variables would point the fetch below at the wrong repository.
+while read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
+commit="$(git -C "$root" rev-parse HEAD)"
+
+cd "$root"
+blood build cli.main.main -o "$dir/venra"
+cd "$dir"
+./venra new shop --framework "file://$root@$commit"
+cd shop
+../venra make feature notes
+../venra make feature stock-items
+if ../venra make feature notes 2>/dev/null; then echo "An existing feature was overwritten" >&2; exit 1; fi
+blood check
+blood test
+blood build app.main -o shop
+./shop setup
+./shop doctor
+PORT="$port" ./shop > server.log 2>&1 &
+server=$!
+for _ in $(seq 50); do
+    if curl -fs "http://127.0.0.1:$port/ready" > /dev/null; then
+        [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/notes")" = 401 ]
+        grep -q '<title>Shop</title>' <<< "$(curl -fs "http://127.0.0.1:$port/")"
+        echo "ok: a new application works"
+        exit 0
+    fi
+    sleep 0.2
+done
+cat server.log >&2
+exit 1
