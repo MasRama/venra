@@ -119,3 +119,42 @@ test "mistakes name their line" {
     assert refused_with("{{ x").contains("not closed with }}")
     assert refused_with("@end\nstray").contains("stands outside a view")
 }
+
+test "a state lives in its element, for the server and the browser" {
+    let code = body("@state open = false, count = 2, name: str = x\n<div class=\"a\" title=\"n {{ x }}: {{ count }}\" hidden?=\"{{ !open }}\">\n<b on:click=\"{{ open = !open; count = count + 1 }}\">{{ count }}</b>\n</div>\n{{ x }}")?
+    for part in [
+        "let open = venra.held(false) // src/t.venra:2\n", "let count: i64 = venra.held(2)", "let name: str = venra.held(x)",
+        "data-v-state=\\\"{&quot;t.t.open&quot;:\")", ".known(open)", ".attribute(\"hidden\", !open)",
+        "&quot;hidden?&quot;:[&quot;!&quot;,[&quot;$$$$&quot;,&quot;t.t.open&quot;]]",
+        "&quot;title&quot;:[&quot;text&quot;,&quot;n &quot;,\")", ".known(x)",
+        "if venra.never() {\n", "open = venra.held(!open)", "count = venra.held(count + 1)",
+        "[&quot;t.t.count&quot;,[&quot;+&quot;,[&quot;$$$$&quot;,&quot;t.t.count&quot;],1]]", "<v-text data-v-show=", "</v-text></b>",
+    ] { if !code.contains(part) { assert "$part is missing in $code" == "" } }
+    assert body("@state q = \"\"\n<div><input type=\"search\" bind=\"{{ q }}\"><p hidden?=\"{{ !venra.finds(x.name, q) }}\"></p></div>")?.contains(".filled(q)")
+    assert body("@state on = true\n<label><input type=\"checkbox\" bind=\"{{ on }}\"></label>")?.contains(".attribute(\"checked\", on)")
+    assert body("@for n in ns\n@state open = false\n<li id=\"n-{{ n }}\"></li>\n@empty\nnone\n@end")?.contains("venra_none1")
+}
+
+test "a state cannot stand where it would not follow" {
+    let cases = [
+        ("@state open = false\ntext", "directly above the element"), ("@state open = false\n@if x\n@end", "directly above the element"),
+        ("@state open = false\n<br>", "element with content"), ("@state open\n<div></div>", "@state open = false"),
+        ("@state open = false\n<div>\n@if open\n@end\n</div>", "t.venra:4: The state open changes"),
+        ("@state open = false\n<div>{{ row(open) }}</div>", "row() runs on the server"),
+        ("@state open = false\n<div><a href=\"{{ open }}\"></a></div>", "href leads somewhere"),
+        ("@state open = false\n<div><option>{{ open }}</option></div>", "<option> cannot show a state"),
+        ("@state open = false\n<div on:click=\"{{ shut = true }}\"></div>", "shut is not a state here"),
+        ("@state open = false\n<div on:click=\"open = true\"></div>", "Write it as on:click"),
+        ("@state open = false\n<div on:clik=\"{{ open = true }}\"></div>", "There is no event clik"),
+        ("@state open = false\n<div on:keydown.esc=\"{{ open = true }}\"></div>", "on:keydown.esc is unknown"),
+        ("@state open = false\n<div>\n@state open = true\n<b></b></div>", "already a state open"),
+        ("@state open = false\n<div>\n@state shut = !open\n<b></b></div>", "cannot start from the state open"),
+        ("@state q = \"\"\n<div><input value=\"a\" bind=\"{{ q }}\"></div>", "cannot have a value too"),
+        ("@state q = \"\"\n<div>{{ q.to_upper() }}</div>", "cannot use .to_upper"),
+        ("@state q = 1\n<div>{{ q / 2 }}</div>", "cannot use /"),
+        ("@for n in ns\n@state open = false\n<li></li>\n@end", "needs an id of its own"),
+        ("@state open = false\n<div></div>\n<b on:click=\"{{ open = true }}\"></b>", "open is not a state here"),
+        ("@state open = false\n<li>a\n<ul></ul>", "is not closed"),
+    ]
+    for c in cases { if !refused_with(c.0).contains(c.1) { assert "${c.0}: ${refused_with(c.0)}" == c.1 } }
+}

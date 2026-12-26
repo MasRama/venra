@@ -253,6 +253,7 @@ input[type="checkbox"] { accent-color: var(--fg); }
 input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent-strong); outline-offset: 2px; }
 .groups { display: grid; gap: 16px; margin-block: 8px; }
 .group { padding: 6px; border: 1px solid var(--line); border-radius: 16px; background: color-mix(in srgb, var(--fg) 2%, transparent); }
+.group:not(:has(.grant:not([hidden]))) { display: none; }
 .group-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 10px; font-weight: 800; letter-spacing: -0.02em; }
 .group-head .count { padding: 2px 8px; font-size: 10.5px; letter-spacing: 0; }
 .grant { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border: 1px solid transparent; border-radius: 11px; cursor: pointer; transition: background-color 0.15s ease, border-color 0.15s ease; }

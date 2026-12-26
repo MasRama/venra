@@ -112,5 +112,16 @@
       "</form>"
     ],
     "description": "A form that /venra.js sends"
+  },
+  "State": {
+    "prefix": "@state",
+    "body": [
+      "@state ${1:open} = ${2:false}",
+      "<${3:div}>",
+      "  <button type=\"button\" on:click=\"{{ ${1:open} = !${1:open} }}\">$4</button>",
+      "  <div hidden?=\"{{ !${1:open} }}\">$0</div>",
+      "</${3:div}>"
+    ],
+    "description": "Something the browser keeps for an element"
   }
 }

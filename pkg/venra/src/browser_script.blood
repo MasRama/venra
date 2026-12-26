@@ -183,6 +183,136 @@ document.addEventListener('input', ({ target }) => {
   typing = setTimeout(autosubmit, 200, target.form);
 });
 
+/** What an element with a `@state` holds: as the server sent it, and now. */
+const states = new WeakMap();
+function stateOf(element) {
+  const raw = element.dataset.vState;
+  const old = states.get(element);
+  if (old?.raw === raw) return old.now;
+  const first = JSON.parse(raw);
+  const now = { ...first };
+  // What someone chose stays, unless the server now sends something else.
+  for (const key in first) if (old && old.first[key] === first[key]) now[key] = old.now[key];
+  states.set(element, { raw, first, now });
+  return now;
+}
+function holder(element, key) {
+  for (let at = element; at; at = at.parentElement) if (at.dataset?.vState && Object.hasOwn(stateOf(at), key)) return at;
+  throw new Error(`No element around holds the state ${key}`);
+}
+
+const trimmed = (text) => text.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
+const shown = (value) => String(value ?? '');
+/** What a live value can do. The same as on the server, where Blood does it. */
+const DO = {
+  '!': (a) => !a, '==': (a, b) => a === b, '!=': (a, b) => a !== b,
+  '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b,
+  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
+  contains: (a, b) => a.includes(b), starts_with: (a, b) => a.startsWith(b), ends_with: (a, b) => a.endsWith(b),
+  trim: trimmed, len: (a) => new TextEncoder().encode(a).length,
+  text: (...all) => all.map(shown).join(''), when: (condition, text) => (condition ? text : null),
+  finds: (text, wanted) => text.toLowerCase().includes(trimmed(wanted).toLowerCase()),
+};
+/** Works out a value the compiler wrote as lists: `["!", ["$", "notes.page.open"]]`. No text is ever run as code. */
+function work(value, element) {
+  if (!Array.isArray(value)) return value;
+  const [op, a, b, c] = value;
+  if (op === '$') return stateOf(holder(element, a))[a];
+  if (op === '&&') return work(a, element) && work(b, element);
+  if (op === '||') return work(a, element) || work(b, element);
+  if (op === 'if') return work(work(a, element) ? b : c, element);
+  return DO[op](...value.slice(1).map((one) => work(one, element)));
+}
+
+const read = new Map();
+/** The JSON of an attribute. Rows of a list share theirs. */
+function wiring(text) {
+  if (!read.has(text)) {
+    if (read.size > 5000) read.clear();
+    read.set(text, JSON.parse(text));
+  }
+  return read.get(text);
+}
+
+const reach = (root, selector) => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+
+/** Brings everything in `root` that follows a state up to date. */
+function show(root) {
+  for (const element of reach(root, '[data-v-show]')) {
+    for (const [target, value] of Object.entries(wiring(element.dataset.vShow))) {
+      const now = work(value, element);
+      const name = target.replace(/\?$/, '');
+      if (!name) { if (element.textContent !== shown(now)) element.textContent = shown(now); continue; }
+      if (name !== target && (now == null || now === false)) element.removeAttribute(name);
+      else {
+        const text = now === true ? '' : shown(now);
+        if (element.getAttribute(name) !== text) element.setAttribute(name, text);
+      }
+      if (name === 'value' && element.value !== shown(now)) element.value = shown(now);
+      if (name === 'checked') element.checked = now === true;
+    }
+  }
+  for (const field of reach(root, '[data-v-bind]')) {
+    const now = stateOf(holder(field, field.dataset.vBind))[field.dataset.vBind];
+    if (field.type === 'checkbox') field.checked = now;
+    else if (field.type === 'radio') field.checked = field.value === String(now);
+    // Someone may be halfway through a number.
+    else if (field.value !== String(now) && !(field === document.activeElement && typed(field, now) === now)) field.value = now;
+  }
+  for (const element of reach(root, '[data-v-on]')) for (const name of Object.keys(wiring(element.dataset.vOn))) hear(name.split('.')[0]);
+}
+
+/** What a field holds, as the same kind of value as `now`, or `now` when it does not fit. */
+function typed(field, now) {
+  if (field.type === 'checkbox') return field.checked;
+  if (field.type === 'radio' && !field.checked) return now;
+  if (typeof now !== 'number') return field.value;
+  const number = field.value === '' ? NaN : Number(field.value);
+  return Number.isSafeInteger(number) ? number : now;
+}
+
+/** Sets a state and shows it. */
+function keepState(element, key, value) {
+  const at = holder(element, key);
+  if (stateOf(at)[key] === value) return;
+  stateOf(at)[key] = value;
+  show(at);
+}
+
+const KEYS = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const heard = new Set();
+/** Listens for one kind of event on the whole page, so that elements an update brings need nothing. */
+function hear(type) {
+  if (heard.has(type)) return;
+  heard.add(type);
+  document.addEventListener(type, (event) => {
+    const steps = [];
+    const find = (element, name) => {
+      const wires = element.dataset?.vOn && wiring(element.dataset.vOn)[name];
+      if (wires) steps.push([element, wires]);
+    };
+    const key = event.key && `${type}.${KEYS[event.key] ?? event.key.toLowerCase()}`;
+    for (let at = event.target; at; at = event.bubbles ? at.parentElement : null) {
+      find(at, type);
+      if (key) find(at, key);
+    }
+    if (type === 'click') for (const element of reach(document, '[data-v-on*="click.outside"]')) if (!element.contains(event.target)) find(element, 'click.outside');
+    if (type === 'submit' && steps.length && !event.target.hasAttribute('action')) event.preventDefault();
+    for (const [element, wires] of steps) for (const [state, value] of wires) keepState(element, state, work(value, element));
+  }, true);
+}
+
+for (const type of ['input', 'change']) {
+  document.addEventListener(type, ({ target }) => {
+    const key = target.dataset?.vBind;
+    if (key) keepState(target, key, typed(target, stateOf(holder(target, key))[key]));
+  }, true);
+}
+document.addEventListener('reset', ({ target }) => setTimeout(() => {
+  for (const field of target.querySelectorAll('[data-v-bind]')) keepState(field, field.dataset.vBind, typed(field, stateOf(holder(field, field.dataset.vBind))[field.dataset.vBind]));
+}));
+show(document);
+
 const listed = (text) => (text ?? '').split(' ').filter(Boolean);
 
 /** Shows what a form with `data-into` finds without leaving the page. */
@@ -463,6 +593,7 @@ async function update(turn) {
     part.focus({ preventScroll: true });
   }
   for (const part of parts()) if (!sent.has(part)) sent.set(part, html.get(part.id));
+  show(document);
   tune();
   document.dispatchEvent(new Event('venra:update'));
 }

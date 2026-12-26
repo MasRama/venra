@@ -173,6 +173,70 @@ test('two people edit one account', async () => {
   await other.until('document.querySelector("#list").innerText.includes("Ayu akhirnya")');
 });
 
+test('a state changes at once and survives an update', async () => {
+  const visitorPage = await visitor();
+  await visitorPage.open('/sign-in');
+  await visitorPage.type('[name=password]', 'rahasia');
+  await visitorPage.click('.secret-field button');
+  assert.deepEqual(await visitorPage.run('[document.querySelector("[name=password]").type, document.querySelector(".secret-field button").innerText, document.querySelector(".secret-field button").ariaPressed]'), ['text', 'Hide', 'true']);
+
+  const { data } = await admin.api('POST', '/api/roles', { name: 'Penulis', slug: 'penulis', permissions: [] });
+  await admin.open(`/roles/${data.role.id}`);
+  const open = 'document.querySelectorAll(".grant:not([hidden])").length';
+  const all = await admin.run(open);
+  await admin.type('#role [type=search]', 'DELETE');
+  const few = await admin.run(open);
+  assert.ok(few > 0 && few < all, `${few} of ${all} permissions match`);
+  await admin.press('Enter', 'Enter', '\r');
+  await mark(admin, '#role [type=search]');
+  assert.equal((await other.api('PUT', `/api/roles/${data.role.id}`, { name: 'Penulis Lepas', slug: 'penulis', permissions: ['users.view'], revision: data.role.revision })).status, 200);
+  await admin.until('document.querySelector("#role [name=name]").value === "Penulis Lepas"');
+  assert.equal(await admin.run(open), few);
+  assert.ok(await admin.run('kept.isConnected && kept.value === "DELETE" && document.activeElement === kept && document.querySelector("[value=\\"users.view\\"]").checked'));
+});
+
+test('keys, clicks outside and every kind of field reach a state', async () => {
+  const page = await visitor();
+  await page.open('/sign-in');
+  // The JSON is what `venra views` writes; cli/src/view_tests.blood checks that side.
+  await page.run(`(async () => {
+    const attribute = (value) => JSON.stringify(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    const [open, count, size, colour, note] = ['open', 'count', 'size', 'colour', 'note'].map((name) => ['$', 't.' + name]);
+    document.body.innerHTML = \`<div id="box" data-v-state="\${attribute({ 't.open': false, 't.count': 2, 't.size': 'm', 't.colour': 'red', 't.note': '<b>&' })}"
+      data-v-on="\${attribute({ 'click.outside': [['t.open', false]], 'keydown.escape': [['t.open', false]] })}">
+      <button data-v-on="\${attribute({ click: [['t.open', ['!', open]], ['t.count', ['+', count, 1]]] })}" data-v-show="\${attribute({ 'aria-expanded': ['text', open] })}">Menu</button>
+      <p id="menu" data-v-show="\${attribute({ 'hidden?': ['!', open] })}" hidden>Shown</p>
+      <input id="count" type="number" data-v-bind="t.count">
+      <select data-v-bind="t.size"><option>s</option><option>m</option></select>
+      <input type="radio" name="c" value="red" data-v-bind="t.colour"><input type="radio" name="c" value="blue" id="blue" data-v-bind="t.colour">
+      <textarea data-v-bind="t.note"></textarea>
+      <output data-v-show="\${attribute({ '': ['text', size, ' ', colour, ' ', ['if', ['>', count, 3], 'many', 'few'], ' ', note, ' ', ['len', note]] })}"></output>
+    </div><p id="away">Away</p>\`;
+    await import('/venra.js?again');
+  })()`);
+  const said = () => page.run('document.querySelector("output").textContent');
+  const menu = () => page.run('[document.querySelector("#menu").hidden, document.querySelector("#box button").ariaExpanded]');
+  assert.equal(await said(), 'm red few <b>& 4');
+  assert.deepEqual(await page.run('[document.querySelector("select").value, document.querySelector("textarea").value, document.querySelector("#count").value]'), ['m', '<b>&', '2']);
+  await page.click('#box button');
+  assert.deepEqual(await menu(), [false, 'true']);
+  await page.press('Escape');
+  assert.deepEqual(await menu(), [true, 'false']);
+  await page.click('#box button');
+  await page.click('#menu');
+  assert.deepEqual(await menu(), [false, 'true']);
+  await page.click('#away');
+  assert.deepEqual(await menu(), [true, 'false']);
+  assert.equal(await said(), 'm red many <b>& 4');
+  await page.type('#count', '1');
+  await page.click('#blue');
+  await page.type('textarea', 'é');
+  await page.run('(() => { const s = document.querySelector("select"); s.value = "s"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  assert.equal(await said(), 's blue few é 2');
+  await page.type('#count', '');
+  assert.deepEqual([await said(), await page.run('document.querySelector("#count").value')], ['s blue few é 2', '']);
+});
+
 let failed = 0;
 for (const [name, body] of tests) {
   try {

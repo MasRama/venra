@@ -1,0 +1,348 @@
+namespace cli
+
+/// The names one `@state` element holds.
+priv struct Held { names: Vec<str>, tags: u64 }
+
+/// An expression of a view for both sides. `wire` holds pieces of JSON for `/venra.js` in order: with `true` as it is,
+/// with `false` as Blood code whose value the server fills in. `live` tells that it uses a state.
+priv struct Live { wire: Vec<(bool, str)>, live: bool }
+
+@derive(Eq)
+priv enum Token { Name(str), Number(str), Text(str), Sign(str), End }
+
+priv struct Reader { tokens: Vec<Token>, at: u64, states: Vec<str>, prefix: str }
+
+priv fn only_digits(text: str) -> bool {
+    let b: [u8] = text
+    for d in b { if d < 48 || d > 57 { return false } }
+    b.len > 0
+}
+
+priv fn name_start(b: u8) -> bool { b == 95 || std.text.is_ascii_alpha(b) }
+priv fn name_byte(b: u8) -> bool { name_start(b) || (b >= 48 && b <= 57) }
+
+/// Where the string that starts at `from` ends, or the end of the code. Strings inside `${ }` count along.
+priv fn string_end(b: [u8], from: u64) -> u64 {
+    let i = from + 1
+    let depth: u64 = 0
+    while i < b.len {
+        if b[i] == 92 { i = i + 2 }
+        else if depth == 0 && b[i] == 34 { return i + 1 }
+        else if b[i] == 36 && i + 1 < b.len && b[i + 1] == 123 {
+            depth = depth + 1
+            i = i + 2
+        } else if depth > 0 && b[i] == 34 { i = string_end(b, i) } else {
+            if depth > 0 && b[i] == 125 { depth = depth - 1 }
+            i = i + 1
+        }
+    }
+    b.len
+}
+
+priv const SIGNS: [str; 24] = [
+    "&&", "||", "==", "!=", "<=", ">=", "=>", "??", "..", "<", ">", "!", "=", "+", "-", "*", "(", ")", "{", "}", ",", ";", ".", ":",
+]
+
+/// Signs without a meaning in a live value are kept, so that whoever reads them can name them.
+priv fn tokens_of(code: str) -> Vec<Token> {
+    let b: [u8] = code
+    let out: Vec<Token> = []
+    let i: u64 = 0
+    while i < b.len {
+        let from = i
+        if blank(b[i]) { i = i + 1 } else if name_start(b[i]) {
+            while i < b.len && name_byte(b[i]) { i = i + 1 }
+            out.push(.Name(part(code, from, i)))
+        } else if b[i] >= 48 && b[i] <= 57 {
+            while i < b.len && name_byte(b[i]) { i = i + 1 }
+            out.push(.Number(part(code, from, i)))
+        } else if b[i] == 34 {
+            i = std.num.min(string_end(b, i), b.len)
+            out.push(.Text(part(code, from, i)))
+        } else {
+            let sign: str = ""
+            for s in SIGNS { if sign.len() == 0 && has_at(b, i, s) { sign = s.clone() } }
+            if sign.len() == 0 {
+                i = i + 1
+                while i < b.len && b[i] >= 128 && b[i] < 192 { i = i + 1 }
+                sign = part(code, from, i)
+            } else { i = i + sign.len() }
+            out.push(.Sign(sign))
+        }
+    }
+    out
+}
+
+/// The pieces of a string: `true` with the text itself, `false` with the code between `${` and `}`.
+priv fn string_parts(quoted: str) -> Vec<(bool, str)> fails { Problem } {
+    if quoted.len() < 2 || !quoted.ends_with("\"") { fail problem("A text is not closed with \"") }
+    let text = part(quoted, 1, quoted.len() - 1)
+    let b: [u8] = text
+    let out: Vec<(bool, str)> = []
+    let plain: Vec<u8> = []
+    let i: u64 = 0
+    while i < b.len {
+        let next = if i + 1 < b.len { b[i + 1] } else { 0 }
+        if b[i] == 92 {
+            plain.push(match next { 110 => 10, 116 => 9, 114 => 13, 34 | 92 | 36 => next, _ => fail problem("A live text knows \\n, \\t, \\r, \\\" and \\\\ only") })
+            i = i + 2
+            continue
+        }
+        if b[i] != 36 || next == 36 {
+            plain.push(b[i])
+            i = i + (if b[i] == 36 { 2 } else { 1 })
+            continue
+        }
+        let from = i + 1
+        let to = from
+        if next == 123 {
+            from = from + 1
+            to = from
+            while to < b.len && b[to] != 125 { to = if b[to] == 34 { string_end(b, to) } else { to + 1 } }
+        } else { while to < b.len && name_byte(b[to]) { to = to + 1 } }
+        if to <= from || to > b.len { fail problem("A $$ in a text stands before a name. For the sign itself write $$$$.") }
+        out.push((true, plain.to_str() ?? ""))
+        plain = []
+        out.push((false, part(text, from, to)))
+        i = if next == 123 { to + 1 } else { to }
+    }
+    out.push((true, plain.to_str() ?? ""))
+    out
+}
+
+/// The first of `states` that `code` uses.
+priv fn state_in(code: str, states: Vec<str>) -> Option<str> {
+    let tokens = tokens_of(code)
+    for i in 0..tokens.len() {
+        match tokens[i] {
+            .Name(name) => {
+                let field = i > 0 && tokens[i - 1] == .Sign(".")
+                let label = i + 1 < tokens.len() && tokens[i + 1] == .Sign(":")
+                if !field && !label && states.contains(name) { return .Some(name.clone()) }
+            }
+            .Text(text) => {
+                let parts = string_parts(text) ?? []
+                for p in parts { if !p.0 && state_in(p.1, states) is .Some(name) { return .Some(name) } }
+            }
+            _ => ()
+        }
+    }
+    .None
+}
+
+priv fn json_text(text: str) -> str { std.json.encode<str>(text) }
+
+priv fn fixed(json: str) -> Live { Live { wire: [(true, json.clone())], live: false } }
+
+/// `[op, a, b]`.
+priv fn operation(op: str, parts: Vec<Live>) -> Live {
+    let wire: Vec<(bool, str)> = [(true, "[${json_text(op)}")]
+    let live = false
+    for p in parts {
+        wire.push((true, ","))
+        for piece in p.wire { wire.push(piece.clone()) }
+        live = live || p.live
+    }
+    wire.push((true, "]"))
+    Live { wire, live }
+}
+
+priv fn look(r: Reader) -> Token { if r.at < r.tokens.len() { r.tokens[r.at].clone() } else { .End } }
+
+priv fn Reader.take(mut r: Reader, sign: str) -> bool {
+    if look(r) != .Sign(sign.clone()) { return false }
+    r.at = r.at + 1
+    true
+}
+
+priv fn Reader.need(mut r: Reader, sign: str) fails { Problem } {
+    if !r.take(sign) { fail problem("$sign is missing before ${written(look(r))}") }
+}
+
+priv fn written(t: Token) -> str {
+    match t { .Name(x) | .Number(x) | .Text(x) | .Sign(x) => x.clone(), .End => "the end" }
+}
+
+priv const LEVELS: [[str; 6]; 5] = [
+    ["||", "", "", "", "", ""], ["&&", "", "", "", "", ""], ["==", "!=", "<=", ">=", "<", ">"], ["+", "-", "", "", "", ""], ["*", "", "", "", "", ""],
+]
+
+priv fn Reader.expression(mut r: Reader, level: u64) -> Live fails { Problem } {
+    if level == LEVELS.len { return r.single()? }
+    let left = r.expression(level + 1)?
+    while look(r) is .Sign(sign) {
+        if !one_of(LEVELS[level], sign) { break }
+        r.at = r.at + 1
+        let right = r.expression(level + 1)?
+        left = operation(sign, [left, right])
+        if level == 2 { break }
+    }
+    left
+}
+
+/// What `/venra.js` can do with a text, and how many values each takes.
+priv const METHODS: [(str, u64); 5] = [("contains", 1), ("starts_with", 1), ("ends_with", 1), ("trim", 0), ("len", 0)]
+
+priv fn Reader.arguments(mut r: Reader, first: Vec<Live>, count: u64, name: str) -> Vec<Live> fails { Problem } {
+    let all = first.clone()
+    r.need("(")?
+    for i in 0..count {
+        if i > 0 { r.need(",")? }
+        all.push(r.expression(0)?)
+    }
+    r.need(")")?
+    all
+}
+
+priv fn Reader.single(mut r: Reader) -> Live fails { Problem } {
+    if r.take("!") { return operation("!", [r.single()?]) }
+    if r.take("-") { return operation("-", [fixed("0"), r.single()?]) }
+    let value = r.primary()?
+    while r.take(".") {
+        let .Name(name) = look(r) else { fail problem("A name is missing after the dot") }
+        r.at = r.at + 1
+        let count: Option<u64> = .None
+        for m in METHODS { if m.0 == name { count = .Some(m.1) } }
+        let .Some(n) = count else { fail problem("A live value cannot use .$name. It knows .contains, .starts_with, .ends_with, .trim and .len. Name other values with @let, above @state.") }
+        value = operation(name, r.arguments([value], n, name)?)
+    }
+    value
+}
+
+priv fn Reader.block(mut r: Reader) -> Live fails { Problem } {
+    r.need("{")?
+    let value = r.expression(0)?
+    r.need("}")?
+    value
+}
+
+priv fn Reader.choice(mut r: Reader) -> Live fails { Problem } {
+    let condition = r.expression(0)?
+    let yes = r.block()?
+    if look(r) != .Name("else") { fail problem("A live if needs an else") }
+    r.at = r.at + 1
+    let no = if look(r) == .Name("if") {
+        r.at = r.at + 1
+        r.choice()?
+    } else { r.block()? }
+    operation("if", [condition, yes, no])
+}
+
+priv fn Reader.primary(mut r: Reader) -> Live fails { Problem } {
+    let token = look(r)
+    r.at = r.at + 1
+    match token {
+        .Number(digits) => {
+            if !only_digits(digits) { fail problem("$digits is not a whole number") }
+            fixed(digits)
+        }
+        .Text(quoted) => {
+            let pieces = string_parts(quoted)?
+            if pieces.len() == 1 { return fixed(json_text(pieces[0].1)) }
+            let all: Vec<Live> = []
+            for p in pieces { if p.0 { if p.1.len() > 0 { all.push(fixed(json_text(p.1))) } } else { all.push(live_value(p.1, r.states, r.prefix)?) } }
+            operation("text", all)
+        }
+        .Sign(sign) if sign == "(" => {
+            let value = r.expression(0)?
+            r.need(")")?
+            value
+        }
+        .Name(name) if name == "true" || name == "false" => fixed(name),
+        .Name(name) if name == "if" => r.choice()?,
+        .Name(name) if r.states.contains(name) => Live { wire: [(true, "[\"$$\",${json_text("${r.prefix}$name")}]")], live: true },
+        .Name(name) => {
+            // A value of the server: a name with its fields, up to a method.
+            let path = name.clone()
+            while look(r) == .Sign(".") && r.at + 1 < r.tokens.len() && r.tokens[r.at + 1] is .Name(field) {
+                let called = r.at + 2 < r.tokens.len() && r.tokens[r.at + 2] == .Sign("(")
+                if called && name != "venra" { break }
+                path = "$path.$field"
+                r.at = r.at + 2
+            }
+            if path == "venra.when" { return operation("when", r.arguments([], 2, path)?) }
+            if path == "venra.finds" { return operation("finds", r.arguments([], 2, path)?) }
+            if look(r) == .Sign("(") { fail problem("$path() runs on the server, so it cannot stand beside a state. Name its value with @let, above @state.") }
+            Live { wire: [(false, path)], live: false }
+        }
+        _ => fail problem("A live value cannot use ${written(token)}"),
+    }
+}
+
+/// Reads `code`, a value or condition of a view, for both sides.
+priv fn live_value(code: str, states: Vec<str>, prefix: str) -> Live fails { Problem } {
+    let r = Reader { tokens: tokens_of(code), at: 0, states: states.clone(), prefix: prefix.clone() }
+    let value = r.expression(0)?
+    if look(r) != .End { fail problem("A live value cannot use ${written(look(r))} here") }
+    value
+}
+
+/// Reads the assignments of `on:click="{{ open = !open; count = count + 1 }}"`. Returns them for the browser, and as
+/// Blood for the compiler to check.
+priv fn live_steps(code: str, states: Vec<str>, prefix: str) -> (Live, Vec<str>) fails { Problem } {
+    let steps: Vec<Live> = []
+    let checks: Vec<str> = []
+    let b: [u8] = code
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= b.len {
+        if i < b.len && b[i] != 59 {
+            i = if b[i] == 34 { string_end(b, i) } else { i + 1 }
+            continue
+        }
+        let step = std.text.trim(part(code, from, std.num.min(i, b.len)))
+        i = i + 1
+        from = i
+        if step.len() == 0 { continue }
+        let tokens = tokens_of(step)
+        let named = if tokens[0] is .Name(name) && tokens.len() > 2 && tokens[1] == .Sign("=") { name.clone() } else { "" }
+        if named.len() == 0 { fail problem("An event changes states: on:click=\"{{ open = !open }}\"") }
+        if !states.contains(named) { fail problem("$named is not a state here. Declare it with @state above an element around this one.") }
+        let at = std.text.find(step, "=") ?? 0
+        let value = std.text.trim(part(step, at + 1, step.len()))
+        steps.push(operation("${prefix}$named", [live_value(value, states, prefix)?]))
+        checks.push("$named = venra.held($value)")
+    }
+    if steps.len() == 0 { fail problem("An event changes states: on:click=\"{{ open = !open }}\"") }
+    // As a list of lists.
+    let all: Vec<(bool, str)> = [(true, "[")]
+    for i in 0..steps.len() {
+        if i > 0 { all.push((true, ",")) }
+        for piece in steps[i].wire { all.push(piece.clone()) }
+    }
+    all.push((true, "]"))
+    (Live { wire: all, live: true }, checks)
+}
+
+/// The declarations of `@state open = false, name: str = note.title`, as name and rest.
+priv fn state_parts(code: str) -> Vec<(str, str)> fails { Problem } {
+    let b: [u8] = code
+    let out: Vec<(str, str)> = []
+    let depth: i64 = 0
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= b.len {
+        if i < b.len && (depth > 0 || b[i] != 44) {
+            if b[i] == 34 { i = string_end(b, i) } else {
+                if b[i] == 40 || b[i] == 91 || b[i] == 123 { depth = depth + 1 }
+                if b[i] == 41 || b[i] == 93 || b[i] == 125 { depth = depth - 1 }
+                i = i + 1
+            }
+            continue
+        }
+        let one = part(code, from, std.num.min(i, b.len))
+        i = i + 1
+        from = i
+        let at = std.text.find(one, "=") ?? { fail problem("Write it as: @state open = false") }
+        let head = std.text.trim(part(one, 0, at))
+        let value = std.text.trim(part(one, at + 1, one.len()))
+        let colon = std.text.find(head, ":") ?? head.len()
+        let name = std.text.trim(part(head, 0, colon))
+        if !is_name(name) || value.len() == 0 { fail problem("Write it as: @state open = false") }
+        let digits = std.text.strip_prefix(value, "-") ?? value.clone()
+        let number = only_digits(digits)
+        let kind = if colon < head.len() { part(head, colon, head.len()) } else if number { ": i64" } else { "" }
+        out.push((name, "$kind = venra.held($value)"))
+    }
+    out
+}

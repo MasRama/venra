@@ -45,6 +45,7 @@ priv fn push_escaped(mut out: str, text: str) {
 pub trait Shown { fn show_in(x: Self, mut out: str) }
 
 impl Shown for str { fn show_in(x: str, mut out: str) { push_escaped(mut out, x) } }
+impl Shown for bool { fn show_in(x: bool, mut out: str) { out.push(if x { "true" } else { "false" }) } }
 impl Shown for Html { fn show_in(x: Html, mut out: str) { out.push(x.text) } }
 impl Shown for i64 { fn show_in(x: i64, mut out: str) { out.push("$x") } }
 impl Shown for u64 { fn show_in(x: u64, mut out: str) { out.push("$x") } }
@@ -55,6 +56,29 @@ impl<T: Shown> Shown for Option<T> {
 
 /// `text` when `condition` holds: `class="row {{ venra.when(done, "done") }}"`.
 pub fn when(condition: bool, text: str) -> Option<str> { if condition { .Some(text.clone()) } else { .None } }
+
+/// Whether `text` contains `wanted`, whatever the case of the letters. Everything contains an empty text.
+pub fn finds(text: str, wanted: str) -> bool { std.text.lower(text).contains(std.text.lower(std.text.trim(wanted))) }
+
+/// What a `@state` can hold, and what a view can send along for `/venra.js` to compare it with.
+pub trait Held { fn known_in(x: Self, mut out: str) }
+impl Held for bool { fn known_in(x: bool, mut out: str) { out.push(if x { "true" } else { "false" }) } }
+impl Held for i64 { fn known_in(x: i64, mut out: str) { out.push("$x") } }
+impl Held for str { fn known_in(x: str, mut out: str) { push_escaped(mut out, quoted(x)) } }
+
+/// The first value of a `@state`. The code `venra views` writes uses it.
+pub fn held<T: Held + std.Clone>(x: T) -> T { x.clone() }
+
+/// Never true. What a view does in the browser stands behind it, so that the compiler checks it.
+pub fn never() -> bool { false }
+
+/// What someone can type or choose in a field: text or a whole number.
+pub trait Typed { fn typed_in(x: Self, mut out: str) }
+impl Typed for i64 { fn typed_in(x: i64, mut out: str) { out.push("$x") } }
+impl Typed for str { fn typed_in(x: str, mut out: str) { push_escaped(mut out, x) } }
+
+/// Compiles only for a state that fits a field.
+pub fn fits_a_field<T: Typed>(x: T) { }
 
 priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
@@ -91,6 +115,16 @@ pub fn Markup.raw(mut m: Markup, text: str) { m.out.push(text) }
 
 /// Adds a value.
 pub fn Markup.put<T: Shown>(mut m: Markup, x: T) { Shown.show_in(x, mut m.out) }
+
+/// Adds a value as JSON for `/venra.js`, inside an attribute.
+pub fn Markup.known<T: Held>(mut m: Markup, x: T) { Held.known_in(x, mut m.out) }
+
+/// Adds the value of a field that follows a state.
+pub fn Markup.filled<T: Typed>(mut m: Markup, x: T) {
+    m.raw(" value=\"")
+    Typed.typed_in(x, mut m.out)
+    m.raw("\"")
+}
 
 /// Adds an address at the start of `href`, `src` and the like. One that could run a script becomes `#`.
 pub fn Markup.link(mut m: Markup, url: str) { push_escaped(mut m.out, if safe_url(url) { url } else { "#" }) }

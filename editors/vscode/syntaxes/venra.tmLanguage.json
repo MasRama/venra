@@ -140,7 +140,7 @@
           }
         },
         {
-          "match": "^\\s*(@let)\\s+([A-Za-z_][A-Za-z0-9_]*)?(.*)$",
+          "match": "^\\s*(@(?:let|state))\\s+([A-Za-z_][A-Za-z0-9_]*)?(.*)$",
           "captures": {
             "1": {
               "name": "storage.type.directive.venra"

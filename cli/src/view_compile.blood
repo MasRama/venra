@@ -16,10 +16,31 @@ priv enum Block {
 /// `tags` is how many tags were open where the block began. It must leave as many open.
 priv struct Open { block: Block, line: u64, tags: u64 = 0 }
 
-priv struct Tag { name: str, line: u64 }
+/// `held` tells that a `@state` belongs to it.
+priv struct Tag { name: str, line: u64, held: bool = false }
 
 /// The code written so far, and the HTML not yet written to it.
-priv struct Writer { file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, tags: Vec<Tag>, line: u64 = 1 }
+priv struct Writer {
+    file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, tags: Vec<Tag>, line: u64 = 1,
+    /// Where the states of this view are found: `notes.page.`
+    module: str = "", prefix: str = "",
+    states: Vec<Held> = [],
+    /// `@state` was read, and its element comes next.
+    waiting: bool = false,
+    /// The tag being read: its attributes, the fixed `type`, and what `/venra.js` needs to know.
+    attrs: Vec<str> = [], kind: str = "", shows: Vec<(str, Live)> = [], events: Vec<(str, Live)> = [], bound: str = "",
+    /// The attribute being read, for the case that a state is in it.
+    value: Vec<Live> = [], fixed: str = "",
+}
+
+/// Every state that can be used here.
+priv fn known_states(w: Writer) -> Vec<str> {
+    let out: Vec<str> = []
+    for held in w.states { for name in held.names { out.push(name.clone()) } }
+    out
+}
+
+priv fn depth(w: Writer) -> u64 { w.open.len() + w.states.len() }
 
 priv fn out_name(id: u64) -> str { if id == 0 { "venra_out" } else { "venra_out$id" } }
 
@@ -43,7 +64,7 @@ priv fn blood_string(text: str) -> str {
     out
 }
 
-priv fn Writer.write_line(mut w: Writer, code: str) { w.code.push("${std.text.repeat("    ", w.open.len())}$code\n") }
+priv fn Writer.write_line(mut w: Writer, code: str) { w.code.push("${std.text.repeat("    ", depth(w))}$code\n") }
 
 /// Writes a line that came from the template, naming the place so that a mistake in it is easy to find.
 priv fn Writer.write_from(mut w: Writer, code: str) { w.write_line("$code // ${w.file}:${w.line}") }
@@ -88,6 +109,8 @@ priv fn one_of(names: [str], name: str) -> bool {
 /// Ends the innermost open tag that needs no closing tag; returns whether there was one.
 priv fn Writer.drop_tag(mut w: Writer) -> bool {
     if w.tags.len() <= floor(w) || !one_of(MAY_STAY_OPEN, w.tags[w.tags.len() - 1].name) { return false }
+    // Its states end with it, so the place where it ends has to be written.
+    if w.tags[w.tags.len() - 1].held { return false }
     w.tags.truncate(w.tags.len() - 1)
     true
 }
@@ -120,9 +143,135 @@ priv fn Writer.count_tag(mut w: Writer, s: Scan, slash: bool) fails { Problem } 
         if drawing { return }
         fail problem("<${s.tag}/> does not close itself in HTML. Write <${s.tag}></${s.tag}>.")
     }
-    w.tags.push(Tag { name: s.tag.clone(), line: w.line })
+    w.tags.push(Tag { name: s.tag.clone(), line: w.line, held: w.waiting })
 }
 
+/// `live` as calls that write its JSON into an attribute.
+priv fn Writer.write_live(mut w: Writer, live: Live) {
+    for piece in live.wire {
+        if piece.0 { w.literal.push(escaped_json(piece.1)) } else {
+            w.flush()
+            w.write_from("${now_out(w)}.known(${piece.1})")
+        }
+    }
+}
+
+priv fn escaped_json(json: str) -> str { std.text.replace(std.text.replace(std.text.replace(json, "&", "&amp;"), "\"", "&quot;"), "<", "&lt;") }
+
+/// ` name="{..}"` with one member for each of `members`.
+priv fn Writer.write_members(mut w: Writer, name: str, members: Vec<(str, Live)>) {
+    w.literal.push(" $name=\"{")
+    for i in 0..members.len() {
+        if i > 0 { w.literal.push(",") }
+        w.literal.push(escaped_json("${json_text(members[i].0)}:"))
+        w.write_live(members[i].1)
+    }
+    w.literal.push("}\"")
+}
+
+/// Writes what `/venra.js` needs to know about the opening tag `s` has just read, before its `>`.
+priv fn Writer.finish_tag(mut w: Writer, s: Scan) fails { Problem } {
+    let closed = w.literal.ends_with("/")
+    if closed { w.literal = part(w.literal, 0, w.literal.len() - 1) }
+    if w.waiting {
+        if one_of(EMPTY_TAGS, s.tag) || s.tag == "script" || s.tag == "style" { fail problem("@state needs an element with content, not <${s.tag}>") }
+        let looped = false
+        for o in w.open { if o.block is .Loop { .. } { looped = true } }
+        if looped && !w.attrs.contains("id") && !w.attrs.contains("data-key") {
+            fail problem("<${s.tag}> has a @state and repeats, so it needs an id of its own: id=\"note-{{ note.id }}\"")
+        }
+        let first: Vec<(str, Live)> = []
+        for name in w.states[w.states.len() - 1].names { first.push(("${w.prefix}$name", Live { wire: [(false, name.clone())], live: true })) }
+        w.write_members("data-v-state", first)
+    }
+    if w.bound.len() > 0 {
+        let name = w.bound.clone()
+        if !(s.tag == "input" || s.tag == "select" || s.tag == "textarea") { fail problem("bind belongs on an input, select or textarea") }
+        w.literal.push(" data-v-bind=\"${w.prefix}$name\"")
+        w.flush()
+        if w.kind == "checkbox" { w.write_from("${now_out(w)}.attribute(\"checked\", $name)") }
+        else if s.tag == "input" && w.kind != "radio" {
+            if w.attrs.contains("value") { fail problem("bind fills this field, so it cannot have a value too") }
+            w.write_from("${now_out(w)}.filled($name)")
+        } else { w.write_from("venra.fits_a_field($name)") }
+    }
+    if w.shows.len() > 0 { w.write_members("data-v-show", w.shows.clone()) }
+    if w.events.len() > 0 { w.write_members("data-v-on", w.events.clone()) }
+    w.attrs = []
+    w.kind = ""
+    w.shows = []
+    w.events = []
+    w.bound = ""
+    w.waiting = false
+    if closed { w.literal.push("/") }
+}
+
+/// Leaves the states of the element that `</tag>` has just closed.
+priv fn Writer.leave_states(mut w: Writer) {
+    while w.states.len() > 0 && w.states[w.states.len() - 1].tags > w.tags.len() {
+        w.flush()
+        let _ = w.states.pop() ?? { return }
+        w.write_line("}")
+    }
+}
+
+/// Events a view can answer, and the keys and places that may follow them.
+priv const EVENTS: [str; 14] = [
+    "click", "dblclick", "input", "change", "submit", "reset", "keydown", "keyup", "focusin", "focusout",
+    "pointerdown", "pointerup", "pointerenter", "pointerleave",
+]
+priv const KEYS: [str; 11] = ["enter", "escape", "space", "tab", "up", "down", "left", "right", "home", "end", "backspace"]
+
+priv fn check_event(name: str) fails { Problem } {
+    let parts = name.split(".")
+    if !one_of(EVENTS, parts[0]) { fail problem("There is no event ${parts[0]}. See docs/views.md for the list.") }
+    if parts.len() == 1 { return }
+    let key = parts[0].starts_with("key") && one_of(KEYS, parts[1])
+    if parts.len() > 2 || !(key || name == "click.outside") { fail problem("on:$name is unknown. A key can follow keydown and keyup, as in on:keydown.escape, and there is on:click.outside.") }
+}
+
+/// Reads `on:click="{{ }}"` and `bind="{{ }}"`. They are written at the end of the tag.
+priv fn Writer.take_wiring(mut w: Writer, attr: str, value: str) fails { Problem } {
+    let states = known_states(w)
+    if attr == "bind" {
+        if !states.contains(value) { fail problem("bind takes the name of a state") }
+        w.bound = value.clone()
+        return
+    }
+    let event = part(attr, 3, attr.len())
+    check_event(event)?
+    let steps = live_steps(value, states, w.prefix)?
+    // Never runs. The compiler checks here what the browser will do.
+    w.write_line("if venra.never() {")
+    for check in steps.1 { w.write_from("    $check") }
+    w.write_line("}")
+    w.events.push((event, steps.0))
+}
+
+/// Adds the attribute that just ended to what changes with a state, if it does.
+priv fn Writer.end_value(mut w: Writer, attr: str) {
+    w.end_fixed()
+    if attr == "type" && w.value.len() == 1 && w.value[0].wire[0].0 { w.kind = std.text.replace(w.value[0].wire[0].1, "\"", "") }
+    if w.value.any({ v => v.live }) { w.shows.push((attr.clone(), operation("text", w.value.clone()))) }
+    w.value = []
+}
+
+/// Closes the piece of fixed text before a value inside an attribute.
+priv fn Writer.end_fixed(mut w: Writer) {
+    if w.fixed.len() == 0 { return }
+    w.value.push(fixed(json_text(plain_text(w.fixed))))
+    w.fixed = ""
+}
+
+/// The text that `html`, written in an attribute, stands for.
+priv fn plain_text(html: str) -> str {
+    let out = html.clone()
+    for pair in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&nbsp;", "\u{a0}"), ("&amp;", "&")] { out = std.text.replace(out, pair.0, pair.1) }
+    out
+}
+
+/// Elements that hold text only.
+priv const ONLY_TEXT: [str; 4] = ["option", "title", "textarea", "svg"]
 priv fn is_name(text: str) -> bool {
     let bytes: [u8] = text
     for i in 0..bytes.len { if !(bytes[i] == 95 || (bytes[i] >= 97 && bytes[i] <= 122) || (i > 0 && bytes[i] >= 48 && bytes[i] <= 57)) { return false } }
@@ -164,6 +313,7 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
             rest = "$head${if head.ends_with("(") { "" } else { ", " }}slots: ${slots_name(name)} = ${slots_name(name)} {})"
         }
         w.write_from("$access fn $rest -> venra.Html {")
+        w.prefix = "${w.module}.${std.text.trim(rest.split("(")[0])}."
         w.begin(.View, w.line)
         w.outs = [0]
         w.write_line("let venra_out = venra.Markup.new()")
@@ -171,6 +321,30 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
     }
     if !inside { fail problem("Only @view and @pub view can stand outside a view") }
     if in_match(w) && line != "@end" && after(line, "@case") is .None { fail problem("Only @case can stand directly inside @match") }
+    if after(line, "@state") is .Some(rest) {
+        needs_text(rest, "@state open = false")?
+        let known = known_states(w)
+        let parts = state_parts(rest)?
+        if !w.waiting {
+            w.flush()
+            w.write_line("{")
+            w.states.push(Held { names: [], tags: w.tags.len() + 1 })
+            w.waiting = true
+        }
+        for p in parts {
+            if known.contains(p.0) { fail problem("There is already a state ${p.0} here") }
+            if state_in(p.1, known) is .Some(other) { fail problem("The state ${p.0} cannot start from the state $other") }
+            known.push(p.0.clone())
+            w.write_from("let ${p.0}${p.1}")
+            let top = w.states.len() - 1
+            w.states[top].names.push(p.0.clone())
+        }
+        return
+    }
+    if line != "@end" && state_in(line, known_states(w)) is .Some(name) {
+        fail problem("The state $name changes in the browser, and ${line.split(" ")[0]} runs on the server. Show or hide with hidden?=\"{{ .. }}\".")
+    }
+    if w.waiting { fail problem("@state belongs directly above the element that holds it") }
     if after(line, "@for") is .Some(given) {
         needs_text(given, "@for item in items")?
         // `@for i, item in items` counts along from 0.
@@ -197,7 +371,7 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
             .Loop { start, id, empty } if !empty => {
                 let head: view str = w.code[0..start]
                 let body: view str = w.code[start..]
-                let gap = std.text.repeat("    ", w.open.len())
+                let gap = std.text.repeat("    ", depth(w))
                 w.code = "${head}${gap}let venra_none$id = true\n${body}${gap}    venra_none$id = false\n${gap}}\n${gap}if venra_none$id {\n"
                 w.begin(.Loop { start, id, empty: true }, top.line)
             }
@@ -258,7 +432,7 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
         // Declared before the call, where the end of @wrap can still reach it.
         let head = part(w.code, 0, start)
         let body = part(w.code, start, w.code.len())
-        w.code = "$head${std.text.repeat("    ", w.open.len())}let ${out_name(id)} = venra.Markup.new()\n$body"
+        w.code = "$head${std.text.repeat("    ", depth(w))}let ${out_name(id)} = venra.Markup.new()\n$body"
         let filled = slots.clone()
         filled.push((name.clone(), id))
         w.begin(.Wrap { call, start, out, slots: filled, line: from }, top.line)
@@ -358,9 +532,24 @@ priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
             if value.len() == 0 { fail problem("{{ }} is empty") }
             if s.place == .Text && i > 0 && bytes[i - 1] == 60 { fail problem("{{ }} cannot name a tag. For the sign itself write &lt;.") }
             if in_match(w) { fail problem("Only @case can stand directly inside @match") }
+            if w.waiting && s.place == .Text { fail problem("@state belongs directly above the element that holds it") }
+            if s.place == .Value && (s.attr.starts_with("on:") || s.attr == "bind") {
+                if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail problem("${s.attr}= takes one value: ${s.attr}=\"{{ value }}\"") }
+                let kept = std.text.rfind(w.literal, s.attr) ?? 0
+                w.literal = std.text.trim_end(part(w.literal, 0, kept))
+                w.flush()
+                w.take_wiring(s.attr, value)?
+                s.place = .Tag
+                w.line = w.line + line_ends(value)
+                i = end + 3
+                continue
+            }
             let optional = s.place == .Value && s.attr.ends_with("?")
             let name = if optional { part(s.attr, 0, s.attr.len() - 1) } else { s.attr.clone() }
             let method = method_at(s, name)?
+            let states = known_states(w)
+            let live = state_in(value, states) is .Some(_)
+            if live && method != "put" { fail problem("$name leads somewhere, so it cannot change with a state") }
             if optional {
                 if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail problem("${s.attr}= takes one value: ${s.attr}=\"{{ value }}\"") }
                 // Takes back ` name?="`; the method writes the name itself, or nothing.
@@ -368,14 +557,31 @@ priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
                 let before: view str = w.literal[0..kept]
                 w.literal = std.text.trim_end(before)
                 w.flush()
+                if live { w.shows.push(("$name?", live_value(value, states, w.prefix)?)) }
                 w.write_from("${now_out(w)}.${if method == "link" { "link_if" } else { "attribute" }}(\"$name\", $value)")
                 s.place = .Tag
                 w.line = w.line + line_ends(value)
                 i = end + 3
                 continue
             }
+            if s.place == .Value {
+                // Only needed when another part of the attribute is live.
+                w.end_fixed()
+                let read = try { live_value(value, states, w.prefix)? } catch { Problem { what } => {
+                    if live { fail problem(what) }
+                    Live { wire: [(false, value.clone())], live: false }
+                } }
+                w.value.push(read)
+            }
+            if live && s.place == .Text {
+                for tag in w.tags { if one_of(ONLY_TEXT, tag.name) { fail problem("<${tag.name}> cannot show a state") } }
+                w.literal.push("<v-text")
+                w.write_members("data-v-show", [("", live_value(value, states, w.prefix)?)])
+                w.literal.push(">")
+            }
             w.flush()
             w.write_from("${now_out(w)}.$method($value)")
+            if live && s.place == .Text { w.literal.push("</v-text>") }
             s.begun = true
             w.line = w.line + line_ends(value)
             i = end + 2
@@ -383,13 +589,24 @@ priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
         }
         let before = s.place
         step(mut s, bytes, i)
+        if before == .Name && s.place != .Name { w.attrs.push(s.attr.clone()) }
+        if before == .Value && s.place != .Value {
+            if s.attr.starts_with("on:") || s.attr == "bind" { fail problem("Write it as ${s.attr}=\"{{ .. }}\"") }
+            w.end_value(s.attr)
+        }
+        if w.waiting && ((s.place == .Text && before == .Text && !blank(bytes[i])) || (s.place == .TagName && s.closing)) {
+            fail problem("@state belongs directly above the element that holds it")
+        }
         if bytes[i] == 62 && before != s.place && (s.place == .Text || s.place == .Raw) && before != .Comment {
             w.count_tag(s, before != .Bare && bytes[i - 1] == 47)?
+            if s.closing { w.attrs = [] } else { w.finish_tag(s)? }
         }
         let start = i
         i = i + 1
         while i < bytes.len && bytes[i] >= 128 && bytes[i] < 192 { i = i + 1 }
         w.literal.push(text[start..i])
+        if s.place == .Value && before == .Value { w.fixed.push(text[start..i]) }
+        if bytes[start] == 62 && s.closing && s.place == .Text { w.leave_states() }
         if bytes[start] == 10 { w.line = w.line + 1 }
     }
     if w.open.len() > 0 {
@@ -403,7 +620,7 @@ priv const MADE: str = "// Made by `venra views` from "
 
 /// Turns the template `source` into Blood. `file` is named in messages and comments.
 pub fn compile_views(file: str, namespace_name: str, source: str) -> str fails { Problem } {
-    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [], tags: [] }
+    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [], tags: [], module: std.text.strip_prefix(namespace_name, "app.") ?? namespace_name.clone() }
     try { compile_into(mut w, std.text.replace(source, "\r\n", "\n"))? } catch {
         Problem { what } => fail problem("$file:${w.line}: $what"),
     }

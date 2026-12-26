@@ -44,6 +44,8 @@ test('directives and the Blood in them', () => {
   expect('  @for i, note in open(notes)', [['@for', 'keyword.control'], ['in', 'keyword.control'], ['open', 'entity.name.function']]);
   expect('@if name is .Some(n) && n.len() > 0', [['@if', 'keyword.control'], ['is', 'keyword.other'], ['.Some', 'enummember'], ['0', 'constant.numeric']]);
   expect('@let total = 3', [['@let', 'storage.type'], ['total', 'variable.other'], ['3', 'constant.numeric']]);
+  expect('@state open = false', [['@state', 'storage.type'], ['open', 'variable.other'], ['false', 'constant.language']]);
+  expect('<b on:click="{{ open = !open }}">', [['on:click', 'entity.other.attribute-name'], ['open', 'meta.embedded']]);
   expect('@wrap app.layout.shell("Notes", me)', [['@wrap', 'keyword.control'], ['Notes', 'string.quoted.double.blood']]);
   expect('@slot actions', [['actions', 'variable.parameter.slot']]);
   for (const word of ['@else', '@empty', '@end']) expect(word, [[word, 'keyword.control']]);

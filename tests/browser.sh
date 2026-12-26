@@ -7,8 +7,12 @@ dir="$(mktemp -d)"
 server=
 # shellcheck disable=SC2329 # the trap below calls it
 finish() {
-    if [ -n "$server" ]; then kill "$server" 2>/dev/null && wait "$server" 2>/dev/null || true; fi
-    rm -rf "${dir:?}"
+    if [ -n "$server" ]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" 2>/dev/null || true
+    fi
+    # Chrome may still be writing the last of its profile.
+    rm -rf "${dir:?}" || true
 }
 trap finish EXIT
 
