@@ -17,6 +17,8 @@ trap 'stop; rm -rf "${dir:?}"' EXIT
 (cd "$root" && blood pkg fetch && blood build app.main -o "$dir/app")
 export RATE_LIMIT_MAX=5000 AUTH_RATE_LIMIT_MAX=60 LOG_LEVEL=error APP_URL=http://localhost:5611
 export NARA_ADMIN_EMAIL=admin@venra.local
+# The original also answers on IPv6, where it would record another address for the same visitor.
+export HOST=127.0.0.1
 
 compare() {
     local mode="$1" work="$dir/$1" file
