@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import VenraLogo from '../../../../shared/brand/VenraLogo.vue';
 
 defineProps<{
   heading: string;
@@ -32,12 +33,10 @@ function toggleTheme(): void {
     <div class="venra-auth-shell">
       <header class="venra-auth-header">
         <RouterLink v-if="!locked" to="/" class="venra-auth-brand" aria-label="Venra home">
-          <img src="/venra.svg" width="30" height="30" alt="" />
-          <span>venra</span>
+          <VenraLogo />
         </RouterLink>
         <div v-else class="venra-auth-brand">
-          <img src="/venra.svg" width="30" height="30" alt="" />
-          <span>venra</span>
+          <VenraLogo />
         </div>
         <div class="venra-auth-header-actions">
           <button class="venra-auth-theme" type="button" :aria-label="themeLabel" @click="toggleTheme">
@@ -82,10 +81,7 @@ function toggleTheme(): void {
 }
 .venra-auth-shell { position: relative; display: flex; max-width: 1240px; min-height: 100dvh; flex-direction: column; margin-inline: auto; padding: 28px clamp(24px, 4vw, 56px) 22px; }
 .venra-auth-header { display: flex; align-items: center; justify-content: space-between; gap: 22px; }
-.venra-auth-brand { display: inline-flex; align-items: center; gap: 10px; color: var(--venra-fg); text-decoration: none; }
-.venra-auth-brand img { display: block; width: 30px; height: 30px; border-radius: 8px; }
-.venra-auth-brand span { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-size: 25px; font-weight: 800; letter-spacing: -.065em; line-height: 1; }
-.venra-auth-brand b { color: var(--venra-accent-strong); }
+.venra-auth-brand { display: inline-flex; align-items: center; color: var(--venra-fg); text-decoration: none; }
 .venra-auth-header-actions { display: inline-flex; align-items: center; gap: 14px; }
 .venra-auth-theme { display: flex; width: 40px; height: 40px; align-items: center; justify-content: center; border: 1px solid var(--venra-line); border-radius: 12px; color: var(--venra-muted); transition: color .2s, border-color .2s; }
 .venra-auth-theme svg { width: 18px; height: 18px; }

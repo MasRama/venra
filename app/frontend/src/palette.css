@@ -1,42 +1,44 @@
 /* Venra palette: components read --venra-* directly or through the aliases below that Tailwind utilities use. */
 :root {
-  --venra-bg: #f7f6f7;
+  --venra-bg: #f6f5f3;
   --venra-surface: #ffffff;
-  --venra-surface-soft: #eeebed;
-  --venra-fg: #21151a;
-  --venra-muted: #6b5d63;
-  --venra-faint: #83767b;
-  --venra-line: #e2dcdf;
-  --venra-line-strong: #cbc2c6;
+  --venra-surface-soft: #ebe9e6;
+  --venra-fg: #17130f;
+  --venra-muted: #5f5a54;
+  --venra-faint: #746e67;
+  --venra-line: #dfdcd7;
+  --venra-line-strong: #c5c0b9;
   --venra-input: #ffffff;
-  --venra-accent: #b3224a;
-  --venra-accent-strong: #971a3d;
-  --venra-accent-soft: #f7e6eb;
-  --venra-on-accent: #fff7f9;
+  /* The right half of the logo. */
+  --venra-mark: #f2331f;
+  --venra-accent: #f2331f;
+  --venra-accent-strong: #d2230f;
+  --venra-accent-soft: #ebe9e6;
+  --venra-on-accent: #ffffff;
   --venra-signal: var(--venra-accent-strong);
   --venra-signal-soft: var(--venra-accent-soft);
-  --venra-signal-on-light: #971a3d;
-  --venra-danger: #a8420a;
-  --venra-danger-solid: #b84a0e;
-  --venra-shadow: 0 1px 2px rgba(33, 21, 26, 0.04), 0 18px 40px -24px rgba(33, 21, 26, 0.28);
-  --venra-shadow-lift: 0 40px 90px -40px rgba(33, 21, 26, 0.35);
+  --venra-signal-on-light: #d2230f;
+  --venra-danger: #b3200f;
+  --venra-danger-solid: #c2240f;
+  --venra-shadow: 0 1px 2px rgba(23, 19, 15, 0.04), 0 18px 40px -24px rgba(23, 19, 15, 0.28);
+  --venra-shadow-lift: 0 40px 90px -40px rgba(23, 19, 15, 0.35);
 
   /* Ink: the dark "terminal/window" surface used on light and dark themes. */
-  --venra-ink: #21151a;
-  --venra-ink-bar: #2b1c22;
-  --venra-ink-line: #43303a;
-  --venra-ink-fg: #f1e7ea;
-  --venra-ink-muted: #b3a0a8;
-  --venra-ink-accent: #f294ab;
-  --venra-ink-danger: #ffab7d;
+  --venra-ink: #17130f;
+  --venra-ink-bar: #231e19;
+  --venra-ink-line: #3f3932;
+  --venra-ink-fg: #f3f0ec;
+  --venra-ink-muted: #b3ada5;
+  --venra-ink-accent: #ff6b57;
+  --venra-ink-danger: #ff8f7e;
   --venra-ink-warn: #f2c870;
-  --venra-ink-dot: #58434d;
+  --venra-ink-dot: #57504a;
   /* Raised ink: buttons and badges that sit on page surfaces. */
   --venra-ink-raised: var(--venra-ink);
   --venra-ink-raised-line: var(--venra-ink-line);
 
-  --venra-avatar: #971a3d;
-  --venra-avatar-fg: #fff7f9;
+  --venra-avatar: #17130f;
+  --venra-avatar-fg: #ffffff;
 
   --venra-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 
@@ -46,8 +48,8 @@
   --card-foreground: var(--venra-fg);
   --popover: var(--venra-surface);
   --popover-foreground: var(--venra-fg);
-  --primary: var(--venra-accent-strong);
-  --primary-foreground: var(--venra-on-accent);
+  --primary: var(--venra-fg);
+  --primary-foreground: var(--venra-bg);
   --secondary: var(--venra-surface-soft);
   --secondary-foreground: var(--venra-fg);
   --muted: var(--venra-surface-soft);
@@ -63,32 +65,33 @@
 }
 
 .dark {
-  --venra-bg: #151013;
-  --venra-surface: #211a1e;
-  --venra-surface-soft: #2d2429;
-  --venra-fg: #f5f0f2;
-  --venra-muted: #bfb2b8;
-  --venra-faint: #9c8e95;
-  --venra-line: #3d3238;
-  --venra-line-strong: #5a4b53;
-  --venra-input: #1a1417;
-  --venra-accent: #d9587a;
-  --venra-accent-strong: #f294ab;
-  --venra-accent-soft: rgba(242, 148, 171, 0.12);
-  --venra-on-accent: #21151a;
-  --venra-signal: #f294ab;
-  --venra-signal-soft: rgba(242, 148, 171, 0.14);
-  --venra-danger: #ffab7d;
-  --venra-danger-solid: #c4551a;
+  --venra-bg: #100d0b;
+  --venra-surface: #1b1815;
+  --venra-surface-soft: #282420;
+  --venra-fg: #f6f4f1;
+  --venra-muted: #b9b3ab;
+  --venra-faint: #968f86;
+  --venra-line: #36312c;
+  --venra-line-strong: #544d46;
+  --venra-input: #15120f;
+  --venra-mark: #ff4630;
+  --venra-accent: #ff4630;
+  --venra-accent-strong: #ff6b57;
+  --venra-accent-soft: #282420;
+  --venra-on-accent: #17130f;
+  --venra-signal: #ff6b57;
+  --venra-signal-soft: #282420;
+  --venra-danger: #ff8f7e;
+  --venra-danger-solid: #d93620;
   --venra-shadow: 0 1px 3px rgba(0, 0, 0, 0.18), 0 24px 50px -32px rgba(0, 0, 0, 0.55);
 
-  --venra-ink: #211a1e;
-  --venra-ink-bar: #2d2429;
-  --venra-ink-line: #4a3c44;
-  --venra-ink-fg: #f5f0f2;
-  --venra-ink-muted: #bfb2b8;
-  --venra-ink-accent: #f294ab;
-  --venra-ink-dot: #6b5a63;
-  --venra-ink-raised: #3a2f35;
+  --venra-ink: #1b1815;
+  --venra-ink-bar: #282420;
+  --venra-ink-line: #453f38;
+  --venra-ink-fg: #f6f4f1;
+  --venra-ink-muted: #b9b3ab;
+  --venra-ink-accent: #ff6b57;
+  --venra-ink-dot: #655d55;
+  --venra-ink-raised: #35302a;
   --venra-ink-raised-line: rgba(245, 246, 244, 0.26);
 }

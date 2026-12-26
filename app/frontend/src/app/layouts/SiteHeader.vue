@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { RouterLink } from 'vue-router';
+import VenraLogo from '../../shared/brand/VenraLogo.vue';
 
 // One floating header frame for the landing page and the authenticated shell.
 // `landing` overlays the hero (fixed, centred links); `app` sits in the page
@@ -40,8 +41,7 @@ onBeforeUnmount(() => {
   <header class="site-header" :class="[`site-header--${variant}`, { 'site-header--scrolled': scrolled }]">
     <div class="site-header-frame">
       <RouterLink to="/" class="site-header-brand" aria-label="Venra home">
-        <img src="/venra.svg" alt="" width="28" height="28" class="site-header-logo" />
-        <span class="site-header-wordmark">venra</span>
+        <VenraLogo />
       </RouterLink>
 
       <nav v-if="$slots.nav" class="site-header-nav" :aria-label="navLabel">
@@ -62,7 +62,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* Colors come from the shared --venra-* palette in resources/index.css. */
+/* Colors come from the shared --venra-* palette in palette.css. */
 .site-header {
   z-index: 50;
   padding: 14px 24px 0;
@@ -78,10 +78,7 @@ onBeforeUnmount(() => {
 .site-header--app .site-header-frame { grid-template-columns: auto 1fr auto; }
 .site-header--scrolled .site-header-frame { border-color: var(--venra-line); background: color-mix(in srgb, var(--venra-surface) 94%, transparent); box-shadow: var(--venra-shadow); }
 
-.site-header-brand { display: inline-flex; align-items: center; gap: 10px; justify-self: start; }
-.site-header-logo { width: 28px; height: 28px; border-radius: 8px; }
-.site-header-wordmark { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-size: 22px; font-weight: 800; line-height: 1; letter-spacing: -0.06em; }
-.site-header-dot { color: var(--venra-accent); }
+.site-header-brand { display: inline-flex; align-items: center; justify-self: start; }
 
 .site-header-nav { display: flex; min-width: 0; align-items: center; gap: 2px; }
 .site-header--app .site-header-nav { justify-self: start; }

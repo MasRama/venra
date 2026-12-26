@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { RouterLink } from 'vue-router';
+import VenraLogo from '../../shared/brand/VenraLogo.vue';
 </script>
 
 <template>
   <main class="not-found" data-testid="not-found-page">
     <div class="not-found-inner">
       <RouterLink to="/" class="not-found-brand" aria-label="Venra home">
-        <img src="/venra.svg" alt="" width="29" height="29" />
-        <span>venra</span>
+        <VenraLogo />
       </RouterLink>
       <div class="not-found-copy">
         <span class="not-found-number" aria-hidden="true">404<span>.</span></span>
@@ -27,10 +27,7 @@ import { RouterLink } from 'vue-router';
   font-family: 'Manrope', system-ui, sans-serif;
 }
 .not-found-inner { display: flex; max-width: 1160px; min-height: 100dvh; flex-direction: column; margin-inline: auto; padding: 28px clamp(22px, 5vw, 56px) 22px; }
-.not-found-brand { display: flex; width: fit-content; align-items: center; gap: 10px; color: var(--venra-fg); text-decoration: none; }
-.not-found-brand img { width: 29px; height: 29px; border-radius: 8px; }
-.not-found-brand span { font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-size: 25px; font-weight: 800; letter-spacing: -.065em; }
-.not-found-brand b { color: var(--venra-accent-strong); }
+.not-found-brand { display: flex; width: fit-content; align-items: center; color: var(--venra-fg); text-decoration: none; }
 .not-found-copy { display: flex; flex: 1; flex-direction: column; align-items: flex-start; justify-content: center; padding-block: 70px; }
 .not-found-number { margin-top: 18px; color: var(--venra-fg); font-family: 'Plus Jakarta Sans', system-ui, sans-serif; font-size: clamp(88px, 15vw, 175px); font-weight: 800; letter-spacing: -.085em; line-height: 1.05; }
 .not-found-number span { color: var(--venra-accent-strong); }
