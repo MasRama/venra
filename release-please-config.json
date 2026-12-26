@@ -1,0 +1,19 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "initial-version": "0.1.0",
+  "packages": {
+    ".": {
+      "package-name": "venra",
+      "changelog-path": "CHANGELOG.md",
+      "extra-files": [
+        "app/package.blood",
+        "cli/package.blood",
+        "cli/src/create_app.blood",
+        "pkg/venra/package.blood"
+      ]
+    }
+  }
+}

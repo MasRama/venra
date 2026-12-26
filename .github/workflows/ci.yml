@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Check, test and start a new app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Install Blood
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang lld
+          scripts/install-blood.sh
+      - run: scripts/verify
+
+  parity:
+    name: Compare with the original Nara
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MasRama/nara
+          ref: 212b8d0482b332c4cf3a194b155692d28f9e615b
+          path: .original
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            .original/package-lock.json
+            app/frontend/package-lock.json
+      - name: Build the original
+        working-directory: .original
+        run: |
+          npm ci
+          npm run build
+      - name: Build the example's frontend
+        working-directory: app/frontend
+        run: |
+          npm ci
+          npm run build
+      - name: Install Blood
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy clang lld
+          scripts/install-blood.sh
+      - name: Compare
+        run: PATH="$HOME/.blood/bin:$PATH" tests/parity.sh .original
