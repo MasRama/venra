@@ -34,7 +34,7 @@ priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = 
         venra_out.raw("\" name=\"")
         venra_out.put(name) // src/pages.venra:34
         venra_out.raw("\" type=\"")
-        venra_out.put(if visible { "text" } else { "password" }) // src/pages.venra:34
+        venra_out.put((if visible { "text" } else { "password" })) // src/pages.venra:34
         venra_out.raw("\" class=\"input\" autocomplete=\"")
         venra_out.put(autocomplete) // src/pages.venra:34
         venra_out.raw("\" required")
@@ -47,8 +47,8 @@ priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = 
         venra_out.put(visible) // src/pages.venra:35
         venra_out.raw("\" aria-label=\"Show ")
         venra_out.put(label) // src/pages.venra:35
-        venra_out.raw("\" data-v-show=\"{&quot;aria-pressed&quot;:[&quot;text&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]}\" data-v-on=\"{&quot;click&quot;:[[&quot;pages.secret.visible&quot;,[&quot;!&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;if&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],&quot;Hide&quot;,&quot;Show&quot;]}\">")
-        venra_out.put(if visible { "Hide" } else { "Show" }) // src/pages.venra:35
+        venra_out.raw("\" data-v-show=\"{&quot;aria-pressed&quot;:[&quot;text&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]}\" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],[&quot;!&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;if&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],&quot;Hide&quot;,&quot;Show&quot;]}\">")
+        venra_out.put((if visible { "Hide" } else { "Show" })) // src/pages.venra:35
         venra_out.raw("</v-text></button>\n  </div>")
     }
     venra_out.raw("\n  <p class=\"error\" data-error=\"")

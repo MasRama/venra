@@ -1,0 +1,11 @@
+namespace states.main
+
+/// Prints the page that tests/browser.mjs uses.
+pub fn main() -> u8 {
+    let page = states.page.page([
+        states.page.Task { id: 1, title: "Kopi & teh", done: false, tags: ["a"] },
+        states.page.Task { id: 2, title: "<b>Gula</b>", done: true, tags: [] },
+    ], ["Bandung", "Medan"])
+    provide { std.sys.Host } { std.sys.Stdio.write_out(page.text()) ?? () }
+    0
+}

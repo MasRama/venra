@@ -48,7 +48,7 @@ A directive stands alone on its line.
 | `@match state`, `@case .Open` | Shows the case that fits. The compiler refuses a match that forgets one |
 | `@let total = items.len` | Names a value |
 | `@wrap app.layout.shell("Title")` | Calls a view with the HTML up to `@end` as its last argument |
-| `@state open = false` | Directly above an element: something the browser keeps for it. See [States](#states) |
+| `@state`, `@computed`, `@fn` | Directly above an element: something the browser keeps for it. See [States](#states) |
 | `@slot actions` | Inside `@wrap`: fills the slot `actions` of that view |
 | `@end` | Closes any of these. A `@case` ends at the next one |
 
@@ -102,7 +102,7 @@ To show your own type, implement `view.Shown` for it.
 
 ## States
 
-What only one visitor sees, such as an open menu, a chosen tab or a filter, is a state. `@state` stands directly above the element that holds it:
+What only one visitor sees, such as an open menu, a filter or a list that is not saved yet, is a state. `@state` stands directly above the element that holds it:
 
 ```html
 @state open = false
@@ -126,22 +126,67 @@ Every `{{ }}` inside that element that names the state follows it, in text and i
 
 | Write | Meaning |
 | --- | --- |
-| `@state open = false, count = 2` | A state is `true` or `false`, a whole number (`i64`) or text. It may start from any value of the server: `@state name: str = note.title` |
-| `on:click="{{ open = !open; count = count + 1 }}"` | Sets states when something happens: `click`, `dblclick`, `input`, `change`, `submit`, `reset`, `keydown`, `keyup`, `focusin`, `focusout`, `pointerdown`, `pointerup`, `pointerenter` or `pointerleave` |
+| `@state open = false, count = 2` | A state is `true` or `false`, a whole number, text, a struct with `@derive(std.Json)`, or a list of these. It may start from any value of the server: `@state name: str = note.title` |
+| `@computed left = tasks.len()` | A value that follows from states and is worked out again when they change |
+| `@fn add(title: str)` .. `@end` | Steps with a name, for events to call |
+| `on:click="{{ open = !open; count = count + 1 }}"` | Steps for when something happens: `click`, `dblclick`, `input`, `change`, `submit`, `reset`, `keydown`, `keyup`, `focusin`, `focusout`, `pointerdown`, `pointerup`, `pointerenter` or `pointerleave` |
 | `on:keydown.escape` | Only for that key: `enter`, `escape`, `space`, `tab`, `up`, `down`, `left`, `right`, `home`, `end` or `backspace` |
 | `on:click.outside` | A click anywhere but in this element |
-| `bind="{{ find }}"` | On an input, select or textarea: the field and the state follow each other |
+| `bind="{{ find }}"` | On an input, select or textarea: the field and the state follow each other. Also for a field of an item: `bind="{{ task.done }}"` |
 
-A value that follows a state can use:
+`@state`, `@computed` and `@fn` may stand above the same element, in the order they use each other.
+
+### Lists and conditions
+
+`@for`, `@if`, `@elseif`, `@else` and `@empty` run in the browser when they name a state:
+
+```html
+@state tasks: Vec<Task> = given.to_vec(), title = "", next = 1
+@computed left = tasks.filter({ t => !t.done }).len()
+@fn add()
+  if title.trim().is_empty() { return }
+  tasks.push(Task { id: next, title: title.trim(), done: false })
+  next = next + 1
+  title = ""
+@end
+<section>
+  <form on:submit="{{ add() }}"><input bind="{{ title }}" aria-label="New task"></form>
+  <ul>
+    @for i, task in tasks
+    <li>
+      <input type="checkbox" bind="{{ task.done }}" aria-label="Done">
+      {{ task.title }}
+      <button type="button" on:click="{{ tasks.remove(i) }}">Remove</button>
+    </li>
+    @empty
+    <li>Nothing to do</li>
+    @end
+  </ul>
+  <p>{{ left }} left</p>
+</section>
+```
+
+- The server shows the first items itself, so the list is there before any script runs.
+- One element stands in a live `@for`. Each row may have states of its own, above that element.
+- Rows are recognised by the field `id` of their item, if it has one, so a row keeps its field and focus when others come and go.
+- Items of a filtered list are still those of the state behind it, and may be changed.
+- An `<option>` in a live `@for` shows its text with `label="{{ .. }}"`.
+
+A list of the browser is gone with the page. To keep it, put it in a form: `<input type="hidden" name="titles[]" value="{{ task.title }}">` in the loop.
+
+### What a live value can use
 
 - `!`, `&&`, `||`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `+`, `-`, `*` and `if a { b } else { c }`;
-- text such as `"$count left"`, and `.contains`, `.starts_with`, `.ends_with`, `.trim` and `.len` on text;
+- text such as `"$count left"`, and `.contains`, `.starts_with`, `.ends_with`, `.trim`, `.len` and `.is_empty` on text;
+- `.contains`, `.len`, `.is_empty`, `.filter`, `.any`, `.all` and `.map` on lists, such as `tasks.any({ t => t.done })`;
 - `view.when(open, "open")` and `view.finds(text, wanted)`, which ignores case;
 - names and fields of the server, such as `city.name`. For anything else, name the value with `@let` above `@state`.
 
-`@if`, `@for` and the other directives run on the server and cannot follow a state. Use `hidden?=`. What is hidden is still in the page, so leave out with `@if` what a visitor may not see.
+A step sets a state or one of its fields (`task.done = true`), changes a list with `.push(x)`, `.remove(i)` or `.clear()`, calls a `@fn`, or is an `if`. A `@fn` may also `return` early, take an item by its number (`tasks[i].done = true`) and make a struct, with every field named. It cannot call the server; a form does that.
 
-A state survives updates of its [live part](#live-parts), and starts anew only when the server sends another first value. An element that repeats needs an `id` for that. A state ends with its page; what should outlast it belongs in the address or the database. Addresses, `style` and scripts never follow a state.
+`@let`, `@match` and views called with `{{ row(x) }}` run on the server and cannot follow a state. Whatever a live `@if` hides is still in the page, so a visitor who looks can find it. Leave out what they may not see with an `@if` on a value of the server.
+
+A state survives updates of its [live part](#live-parts), and starts anew only when the server sends another first value. An element that repeats in a `@for` of the server needs an `id` for that. A state ends with its page; what should outlast it belongs in the address or the database. `style` and scripts never follow a state, and in an address only a part of it can, as in `/notes/{{ task.id }}`.
 
 ## Safety
 

@@ -1,0 +1,440 @@
+namespace view
+
+/// What a page with states needs in the browser, as an ES module: it runs states, and `morph` turns one element into
+/// another version of it. `/venra.js` starts with it.
+pub const BROWSER_SCRIPT: str = r##"/** Whether an update leaves an element alone, because someone else brings it up to date. */
+let apart = () => false;
+
+/** What an element with a `@state` holds: as the server sent it, and now. Values are replaced, never changed. */
+const states = new WeakMap();
+/** The item each element of a live `@for` shows. */
+const rows = new WeakMap();
+/** What each `@computed` came to since the last change. */
+let worked = new WeakMap();
+/** The JSON of attributes. Rows of a list share theirs. */
+const read = new Map();
+function wiring(text) {
+  if (!read.has(text)) {
+    if (read.size > 5000) read.clear();
+    read.set(text, JSON.parse(text));
+  }
+  return read.get(text);
+}
+
+const isElement = (node) => node.nodeType === Node.ELEMENT_NODE;
+const own = (object, name) => Object.hasOwn(object, name);
+function equal(a, b) {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  const names = Object.keys(a);
+  return names.length === Object.keys(b).length && names.every((name) => own(b, name) && equal(a[name], b[name]));
+}
+
+function stateOf(element) {
+  const raw = element.dataset.vState;
+  const old = states.get(element);
+  if (old?.raw === raw) return old.now;
+  const first = JSON.parse(raw);
+  const now = { ...first };
+  // What someone chose stays, unless the server now sends something else.
+  for (const key in first) if (old && equal(old.first[key], first[key])) now[key] = old.now[key];
+  states.set(element, { raw, first, now });
+  worked = new WeakMap();
+  return now;
+}
+
+/** The element around that knows `key`, and in which way. */
+function holder(element, key) {
+  for (let at = element; at; at = at.parentElement) {
+    if (rows.get(at)?.names.includes(key)) return [at, 'row'];
+    const { vState, vLet, vFn } = at.dataset ?? {};
+    if (vState && own(stateOf(at), key)) return [at, 'state'];
+    if (vLet && own(wiring(vLet), key)) return [at, 'computed'];
+    if (vFn && own(wiring(vFn), key)) return [at, 'steps'];
+  }
+  throw new Error(`No element around knows ${key}`);
+}
+
+function named(key, element, given) {
+  if (own(given, key)) return given[key];
+  const [at, kind] = holder(element, key);
+  if (kind === 'state') return stateOf(at)[key];
+  if (kind === 'row') return key === rows.get(at).names[0] ? rows.get(at).item : rows.get(at).index;
+  if (!worked.has(at)) worked.set(at, {});
+  const known = worked.get(at);
+  if (!own(known, key)) known[key] = work(wiring(at.dataset.vLet)[key], at);
+  return known[key];
+}
+
+const trimmed = (text) => text.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
+const shown = (value) => String(value ?? '');
+const canFollow = (address) => !/^ |[\x00-\x1f\x7f]/.test(address) && /^(?:[^:/?#]*(?:[/?#]|$)|(?:https?|mailto|tel):)/i.test(address);
+/** What a live value can do. The same as on the server, where Blood does it. */
+const DO = {
+  '!': (a) => !a, '==': equal, '!=': (a, b) => !equal(a, b),
+  '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b,
+  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
+  contains: (a, b) => (Array.isArray(a) ? a.some((one) => equal(one, b)) : a.includes(b)),
+  starts_with: (a, b) => a.startsWith(b), ends_with: (a, b) => a.endsWith(b), trim: trimmed,
+  len: (a) => (Array.isArray(a) ? a.length : new TextEncoder().encode(a).length), is_empty: (a) => a.length === 0,
+  text: (...all) => all.map(shown).join(''), when: (condition, text) => (condition ? text : null),
+  finds: (text, wanted) => text.toLowerCase().includes(trimmed(wanted).toLowerCase()),
+  list: (...all) => all,
+  new: (...all) => Object.fromEntries(all.flatMap((name, i) => (i % 2 ? [] : [[name, all[i + 1]]]))),
+  part: (value) => encodeURIComponent(shown(value)).replace(/[!'()*]/g, (c) => `%${c.charCodeAt().toString(16).toUpperCase()}`),
+  link: (address) => (canFollow(shown(address)) ? shown(address) : '#'),
+  '.'(from, name) {
+    if (!from || typeof from !== 'object' || !own(from, name)) throw new Error(`There is no field ${name}`);
+    return from[name];
+  },
+  '[]'(list, at) {
+    if (!(at in list)) throw new Error(`There is no item ${at}`);
+    return list[at];
+  },
+};
+const EACH = { filter: 'filter', any: 'some', all: 'every', map: 'map' };
+
+/**
+ * Works out a value the compiler wrote as lists: `["!", ["$", "notes.page.open"]]`. `given` holds what a function
+ * received. No text is ever run as code.
+ */
+function work(value, element, given = {}) {
+  if (!Array.isArray(value)) return value;
+  const [op, a, b, c] = value;
+  if (op === '$') return named(a, element, given);
+  if (op === '&&') return work(a, element, given) && work(b, element, given);
+  if (op === '||') return work(a, element, given) || work(b, element, given);
+  if (op === 'if') return work(work(a, element, given) ? b : c, element, given);
+  if (own(EACH, op)) return work(a, element, given)[EACH[op]]((item) => work(c, element, { ...given, [b]: item }));
+  return DO[op](...value.slice(1).map((one) => work(one, element, given)));
+}
+
+/** Elements whose states changed and are still to be shown. */
+const changed = new Set();
+/** Gives the place `path` names what `change` makes of its value. Everything around it is copied. */
+function put(path, element, given, change) {
+  const [op, a, b] = path;
+  if (op === '.') return put(a, element, given, (old) => ({ ...old, [b]: change(old[b]) }));
+  if (op === '[]') {
+    const at = work(b, element, given);
+    return put(a, element, given, (old) => {
+      if (!(at in old)) throw new Error(`There is no item ${at}`);
+      return old.map((item, i) => (i === at ? change(item) : item));
+    });
+  }
+  if (op === 'filter') return put(a, element, given, change);
+  const [holding, kind] = holder(element, a);
+  if (kind === 'computed') return put(wiring(holding.dataset.vLet)[a], holding, {}, change);
+  if (kind === 'state') {
+    const now = stateOf(holding);
+    now[a] = change(now[a]);
+    changed.add(holding);
+  } else {
+    const row = rows.get(holding);
+    const old = row.item;
+    row.item = change(old);
+    // A filtered list shows the item at another place than the list itself.
+    put(wiring(row.pattern.dataset.vFor).in, row.pattern, {}, (all) => {
+      const at = all[row.index] === old ? row.index : all.indexOf(old);
+      return all.map((item, i) => (i === at ? row.item : item));
+    });
+  }
+  worked = new WeakMap();
+}
+
+/** Does the steps of an event or a function. Returns whether it met a `return`. */
+function perform(steps, element, given = {}) {
+  for (const step of steps) {
+    const [op, a, b, c] = step;
+    if (op === 'return') return true;
+    if (op === 'if') {
+      if (perform(work(a, element, given) ? b : c, element, given)) return true;
+    } else if (op === 'call') {
+      const [at] = holder(element, a);
+      const [names, inner] = wiring(at.dataset.vFn)[a];
+      const values = step.slice(2).map((value) => work(value, element, given));
+      perform(inner, at, Object.fromEntries(names.map((name, i) => [name, values[i]])));
+    } else {
+      const value = b === undefined ? undefined : work(b, element, given);
+      put(a, element, given, {
+        '=': () => value,
+        push: (list) => [...list, value],
+        remove: (list) => list.filter((_, i) => i !== value),
+        clear: () => [],
+      }[op]);
+    }
+  }
+  return false;
+}
+/** Runs `act`, then shows what it changed. */
+function change(act) {
+  try { act(); } finally {
+    const all = [...changed];
+    changed.clear();
+    for (const element of all) if (!all.some((other) => other !== element && other.contains(element))) show(element);
+  }
+}
+
+const isBlock = (node) => node.nodeName === 'TEMPLATE' && !!(node.dataset.vFor || node.dataset.vIf);
+/** What a live block shows now, and the comment that ends it. */
+function rangeOf(pattern) {
+  const nodes = [];
+  let depth = 1;
+  for (let node = pattern.nextSibling; node; node = node.nextSibling) {
+    if (isBlock(node)) depth++;
+    else if (node.nodeType === Node.COMMENT_NODE && node.data === 'v' && !--depth) return [nodes, node];
+    nodes.push(node);
+  }
+  throw new Error('A live block has no end');
+}
+
+/** Items with an `id` are recognised by it, others by being the same. */
+const identity = (item) => (item && typeof item === 'object' && own(item, 'id') ? `id ${item.id}` : item);
+
+/** Shows a live `@if` or `@for` as its states are now. */
+function showBlock(pattern) {
+  const [nodes, end] = rangeOf(pattern);
+  if (pattern.dataset.vIf) {
+    const wanted = work(wiring(pattern.dataset.vIf), pattern);
+    if (wanted === nodes.length > 0) return;
+    if (!wanted) return nodes.forEach((node) => node.remove());
+    const copy = document.importNode(pattern.content, true);
+    const added = [...copy.childNodes].filter(isElement);
+    end.before(copy);
+    for (const element of added) if (element.isConnected) show(element);
+    return;
+  }
+  const { in: list, as: names } = wiring(pattern.dataset.vFor);
+  const items = work(list, pattern);
+  const free = new Set(nodes.filter(isElement));
+  const before = [...free];
+  const byItem = new Map();
+  for (const element of before) {
+    const known = rows.has(element) && identity(rows.get(element).item);
+    if (known !== false) byItem.set(known, [...(byItem.get(known) ?? []), element]);
+  }
+  const elements = items.map((item) => {
+    const element = byItem.get(identity(item))?.shift();
+    free.delete(element);
+    return element;
+  });
+  const added = [];
+  items.forEach((item, index) => {
+    let element = elements[index];
+    if (!element && free.delete(before[index])) element = before[index];
+    if (!element) added.push(element = document.importNode(pattern.content, true).firstElementChild);
+    elements[index] = element;
+    rows.set(element, { names, pattern, item, index });
+  });
+  worked = new WeakMap();
+  for (const element of free) element.remove();
+  let at = end;
+  for (const element of elements.reverse()) {
+    let next = element.nextSibling;
+    while (next?.nodeType === Node.TEXT_NODE) next = next.nextSibling;
+    if (next !== at) place(end.parentNode, element, at);
+    at = element;
+  }
+  for (const element of added) show(element);
+}
+
+const reach = (root, selector) => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+
+/** Brings everything in `root` that follows a state up to date. */
+function show(root) {
+  for (const pattern of reach(root, 'template[data-v-for], template[data-v-if]')) if (pattern.isConnected) showBlock(pattern);
+  for (const element of reach(root, '[data-v-show]')) {
+    for (const [target, value] of Object.entries(wiring(element.dataset.vShow))) {
+      const now = work(value, element);
+      const name = target.replace(/\?$/, '');
+      if (!name) { if (element.textContent !== shown(now)) element.textContent = shown(now); continue; }
+      if (name !== target && (now == null || now === false)) element.removeAttribute(name);
+      else {
+        const text = now === true ? '' : shown(now);
+        if (element.getAttribute(name) !== text) element.setAttribute(name, text);
+      }
+      if (name === 'value' && element.value !== shown(now)) element.value = shown(now);
+      if (name === 'checked') element.checked = now === true;
+    }
+  }
+  for (const field of reach(root, '[data-v-bind]')) {
+    const now = work(wiring(field.dataset.vBind), field);
+    if (field.type === 'checkbox') field.checked = now;
+    else if (field.type === 'radio') field.checked = field.value === String(now);
+    // Someone may be halfway through a number.
+    else if (field.value !== String(now) && !(field === document.activeElement && typed(field, now) === now)) field.value = now;
+  }
+  for (const element of reach(root, '[data-v-on]')) for (const name of Object.keys(wiring(element.dataset.vOn))) hear(name.split('.')[0]);
+}
+
+/** What a field holds, as the same kind of value as `now`, or `now` when it does not fit. */
+function typed(field, now) {
+  if (field.type === 'checkbox') return field.checked;
+  if (field.type === 'radio' && !field.checked) return now;
+  if (typeof now !== 'number') return field.value;
+  const number = field.value === '' ? NaN : Number(field.value);
+  return Number.isSafeInteger(number) ? number : now;
+}
+
+/** Takes over what someone typed or chose. */
+function takeOver(field) {
+  const path = wiring(field.dataset.vBind);
+  const now = work(path, field);
+  const value = typed(field, now);
+  if (value !== now) change(() => put(path, field, {}, () => value));
+}
+
+const KEYS = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const heard = new Set();
+/** Listens for one kind of event on the whole page, so that elements an update brings need nothing. */
+function hear(type) {
+  if (heard.has(type)) return;
+  heard.add(type);
+  document.addEventListener(type, (event) => {
+    const found = [];
+    const find = (element, name) => {
+      const steps = element.dataset?.vOn && wiring(element.dataset.vOn)[name];
+      if (steps) found.push([element, steps]);
+    };
+    const key = event.key && `${type}.${KEYS[event.key] ?? event.key.toLowerCase()}`;
+    for (let at = event.target; at; at = event.bubbles ? at.parentElement : null) {
+      find(at, type);
+      if (key) find(at, key);
+    }
+    if (type === 'click') for (const element of reach(document, '[data-v-on*="click.outside"]')) if (!element.contains(event.target)) find(element, 'click.outside');
+    if (type === 'submit' && found.length && !event.target.hasAttribute('action')) event.preventDefault();
+    change(() => { for (const [element, steps] of found) perform(steps, element); });
+  }, true);
+}
+
+for (const type of ['input', 'change']) document.addEventListener(type, ({ target }) => { if (target.dataset?.vBind) takeOver(target); }, true);
+document.addEventListener('reset', ({ target }) => setTimeout(() => {
+  for (const field of target.querySelectorAll('[data-v-bind]')) takeOver(field);
+}));
+
+const ticks = (input) => input.type === 'checkbox' || input.type === 'radio';
+/** What a field holds, or with `saved` what it held when the server sent it. */
+const values = (inputs, saved) => inputs.flatMap((input) => {
+  if (ticks(input)) return (saved ? input.defaultChecked : input.checked) ? [input.value] : [];
+  if (!input.options) return [saved ? input.defaultValue : input.value];
+  const on = [...input.options].filter((option) => (saved ? option.defaultSelected : option.selected));
+  return (on.length || input.multiple ? on : [...input.options].slice(0, 1)).map((option) => option.value);
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function fill(inputs, chosen) {
+  inputs.forEach((input, i) => {
+    if (ticks(input)) input.checked = chosen.includes(input.value);
+    else if (input.options) for (const option of input.options) option.selected = chosen.includes(option.value);
+    else if (input.type !== 'file') input.value = chosen[i] ?? input.value;
+  });
+}
+
+// `form.id` and the like give a field when one has that name.
+const attribute = (node, name) => node.getAttribute?.(name) ?? '';
+const keyOf = (node) => attribute(node, 'id') || attribute(node, 'data-key');
+/** Whether `old` can become `fresh`. */
+const alike = (old, fresh) => old.nodeName === fresh.nodeName && !keyOf(old) && !keyOf(fresh) && ['type', 'name'].every((name) => attribute(old, name) === attribute(fresh, name));
+/** What visitors and this script change themselves, and an update leaves as it is. */
+const kept = (name) => name === 'open' || name === 'tabindex' || name === 'aria-busy';
+
+/**
+ * Turns `old` into `fresh` and touches only what differs, so that everything else keeps its focus, its place while
+ * scrolling and its running animations. Fields someone changed keep what they hold.
+ */
+function morph(old, fresh) {
+  if (old.isEqualNode(fresh) && samePatterns(old, fresh)) return;
+  if (!isElement(old)) { old.data = fresh.data; return; }
+  const field = old.matches('input:not([type="file"]), textarea, select');
+  const held = field && values([old]);
+  const touched = field && !same(held, values([old], true));
+  for (const { name } of [...old.attributes]) if (!kept(name) && !fresh.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of fresh.attributes) {
+    if (!kept(name) && old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+  // A message this script put here stays until the form is sent again.
+  if (!('error' in old.dataset || 'notice' in old.dataset) || fresh.childNodes.length) morphChildren(old, fresh);
+  if (field) fill([old], touched ? held : values([old], true));
+}
+
+/** Patterns are not children, so the browser leaves them out when it compares elements. */
+function samePatterns(a, b) {
+  const [mine, theirs] = [a, b].map((root) => (isElement(root) ? [...root.querySelectorAll('template')] : []));
+  return mine.every((pattern, i) => pattern.innerHTML === theirs[i].innerHTML);
+}
+
+function morphChildren(old, fresh) {
+  // What stands in a live block belongs to the state here, not to the server.
+  const next = [];
+  for (let node = fresh.firstChild; node; node = isBlock(node) ? rangeOf(node)[1].nextSibling : node.nextSibling) next.push(node);
+  const inside = new Set();
+  for (const child of old.children) if (isBlock(child) && !inside.has(child)) for (const node of rangeOf(child)[0]) inside.add(node);
+  const staying = new Set(next.map(keyOf));
+  const keyed = new Map();
+  for (const child of [...old.children]) {
+    if (!keyOf(child) || inside.has(child)) continue;
+    if (staying.has(keyOf(child))) keyed.set(keyOf(child), child); else child.remove();
+  }
+  let at = old.firstChild;
+  next.forEach((child, i) => {
+    while (at && !isElement(at) && isElement(child)) at = drop(at);
+    if (isBlock(child)) return at = morphBlock(old, child, at);
+    const match = keyOf(child) ? keyed.get(keyOf(child)) : counterpart(at, child, next.slice(i + 1), inside);
+    if (!match || match.nodeName !== child.nodeName) return old.insertBefore(child, at);
+    if (!keyOf(match)) while (at !== match && !keyOf(at)) at = drop(at);
+    if (at === match) at = at.nextSibling; else place(old, match, at);
+    if (!apart(match)) morph(match, child);
+  });
+  while (at) at = drop(at);
+}
+
+/** Brings a live block up to date, and returns the node after it. What it shows follows from the state, with `show`. */
+function morphBlock(old, fresh, at) {
+  const [nodes, end] = rangeOf(fresh);
+  const kind = (block) => (block.dataset.vFor ? 'for' : 'if');
+  let match = at;
+  while (match && !(isBlock(match) && kind(match) === kind(fresh))) match = isBlock(match) ? rangeOf(match)[1].nextSibling : match.nextSibling;
+  if (!match) {
+    for (const node of [fresh, ...nodes, end]) old.insertBefore(node, at);
+    return at;
+  }
+  while (at !== match) at = keyOf(at) ? at.nextSibling : drop(at);
+  const [shownNodes, last] = rangeOf(match);
+  for (const { name, value } of fresh.attributes) if (match.getAttribute(name) !== value) match.setAttribute(name, value);
+  if (match.innerHTML !== fresh.innerHTML) {
+    match.innerHTML = fresh.innerHTML;
+    for (const node of shownNodes) node.remove();
+  }
+  return last.nextSibling;
+}
+
+/** Puts `node` before `at`. Where the browser can, it keeps its focus and running animations. */
+function place(parent, node, at) {
+  if (parent.moveBefore && node.isConnected) parent.moveBefore(node, at); else parent.insertBefore(node, at);
+}
+
+function drop(node) {
+  const end = isBlock(node) && rangeOf(node)[1];
+  if (end) for (let inner = node.nextSibling; inner !== end; inner = drop(inner));
+  const next = (end || node).nextSibling;
+  if (end) end.remove();
+  node.remove();
+  return next;
+}
+
+/** The child from `at` on that becomes `child`, or nothing when `child` is new. `later` are the children after it. */
+function counterpart(at, child, later, inside) {
+  if (!at) return null;
+  if (!isElement(child)) return at.nodeType === child.nodeType ? at : null;
+  if (at.isEqualNode(child)) return at;
+  if (later.some((other) => at.isEqualNode(other))) return null;
+  const rest = [];
+  for (let node = at; node; node = node.nextElementSibling) if (alike(node, child) && !inside.has(node)) rest.push(node);
+  const equal = rest.find((node) => node.isEqualNode(child));
+  if (equal || rest[0] === at) return equal ?? at;
+  return later.some((other) => alike(at, other)) ? null : rest[0];
+}
+
+show(document);
+
+"##

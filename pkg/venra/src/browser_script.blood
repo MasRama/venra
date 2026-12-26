@@ -1,7 +1,7 @@
 namespace venra
 
-/// Served as `/venra.js`: sends forms to the API and keeps live parts of a page up to date.
-priv const BROWSER_SCRIPT: str = r##"const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+/// Served as `/venra.js`, behind the script of the view package: sends forms to the API and keeps live parts of a page up to date.
+priv const PAGE_SCRIPT: str = r##"const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
 document.cookie = `zone=${-new Date().getTimezoneOffset()}; path=/; max-age=31536000; samesite=lax`;
 
 /** Words this script adds to a page. `<html data-say-keep-mine="…">` replaces one. */
@@ -183,136 +183,6 @@ document.addEventListener('input', ({ target }) => {
   typing = setTimeout(autosubmit, 200, target.form);
 });
 
-/** What an element with a `@state` holds: as the server sent it, and now. */
-const states = new WeakMap();
-function stateOf(element) {
-  const raw = element.dataset.vState;
-  const old = states.get(element);
-  if (old?.raw === raw) return old.now;
-  const first = JSON.parse(raw);
-  const now = { ...first };
-  // What someone chose stays, unless the server now sends something else.
-  for (const key in first) if (old && old.first[key] === first[key]) now[key] = old.now[key];
-  states.set(element, { raw, first, now });
-  return now;
-}
-function holder(element, key) {
-  for (let at = element; at; at = at.parentElement) if (at.dataset?.vState && Object.hasOwn(stateOf(at), key)) return at;
-  throw new Error(`No element around holds the state ${key}`);
-}
-
-const trimmed = (text) => text.replace(/^[\t\n\v\f\r ]+|[\t\n\v\f\r ]+$/g, '');
-const shown = (value) => String(value ?? '');
-/** What a live value can do. The same as on the server, where Blood does it. */
-const DO = {
-  '!': (a) => !a, '==': (a, b) => a === b, '!=': (a, b) => a !== b,
-  '<': (a, b) => a < b, '>': (a, b) => a > b, '<=': (a, b) => a <= b, '>=': (a, b) => a >= b,
-  '+': (a, b) => a + b, '-': (a, b) => a - b, '*': (a, b) => a * b,
-  contains: (a, b) => a.includes(b), starts_with: (a, b) => a.startsWith(b), ends_with: (a, b) => a.endsWith(b),
-  trim: trimmed, len: (a) => new TextEncoder().encode(a).length,
-  text: (...all) => all.map(shown).join(''), when: (condition, text) => (condition ? text : null),
-  finds: (text, wanted) => text.toLowerCase().includes(trimmed(wanted).toLowerCase()),
-};
-/** Works out a value the compiler wrote as lists: `["!", ["$", "notes.page.open"]]`. No text is ever run as code. */
-function work(value, element) {
-  if (!Array.isArray(value)) return value;
-  const [op, a, b, c] = value;
-  if (op === '$') return stateOf(holder(element, a))[a];
-  if (op === '&&') return work(a, element) && work(b, element);
-  if (op === '||') return work(a, element) || work(b, element);
-  if (op === 'if') return work(work(a, element) ? b : c, element);
-  return DO[op](...value.slice(1).map((one) => work(one, element)));
-}
-
-const read = new Map();
-/** The JSON of an attribute. Rows of a list share theirs. */
-function wiring(text) {
-  if (!read.has(text)) {
-    if (read.size > 5000) read.clear();
-    read.set(text, JSON.parse(text));
-  }
-  return read.get(text);
-}
-
-const reach = (root, selector) => [...(root.matches?.(selector) ? [root] : []), ...root.querySelectorAll(selector)];
-
-/** Brings everything in `root` that follows a state up to date. */
-function show(root) {
-  for (const element of reach(root, '[data-v-show]')) {
-    for (const [target, value] of Object.entries(wiring(element.dataset.vShow))) {
-      const now = work(value, element);
-      const name = target.replace(/\?$/, '');
-      if (!name) { if (element.textContent !== shown(now)) element.textContent = shown(now); continue; }
-      if (name !== target && (now == null || now === false)) element.removeAttribute(name);
-      else {
-        const text = now === true ? '' : shown(now);
-        if (element.getAttribute(name) !== text) element.setAttribute(name, text);
-      }
-      if (name === 'value' && element.value !== shown(now)) element.value = shown(now);
-      if (name === 'checked') element.checked = now === true;
-    }
-  }
-  for (const field of reach(root, '[data-v-bind]')) {
-    const now = stateOf(holder(field, field.dataset.vBind))[field.dataset.vBind];
-    if (field.type === 'checkbox') field.checked = now;
-    else if (field.type === 'radio') field.checked = field.value === String(now);
-    // Someone may be halfway through a number.
-    else if (field.value !== String(now) && !(field === document.activeElement && typed(field, now) === now)) field.value = now;
-  }
-  for (const element of reach(root, '[data-v-on]')) for (const name of Object.keys(wiring(element.dataset.vOn))) hear(name.split('.')[0]);
-}
-
-/** What a field holds, as the same kind of value as `now`, or `now` when it does not fit. */
-function typed(field, now) {
-  if (field.type === 'checkbox') return field.checked;
-  if (field.type === 'radio' && !field.checked) return now;
-  if (typeof now !== 'number') return field.value;
-  const number = field.value === '' ? NaN : Number(field.value);
-  return Number.isSafeInteger(number) ? number : now;
-}
-
-/** Sets a state and shows it. */
-function keepState(element, key, value) {
-  const at = holder(element, key);
-  if (stateOf(at)[key] === value) return;
-  stateOf(at)[key] = value;
-  show(at);
-}
-
-const KEYS = { ' ': 'space', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
-const heard = new Set();
-/** Listens for one kind of event on the whole page, so that elements an update brings need nothing. */
-function hear(type) {
-  if (heard.has(type)) return;
-  heard.add(type);
-  document.addEventListener(type, (event) => {
-    const steps = [];
-    const find = (element, name) => {
-      const wires = element.dataset?.vOn && wiring(element.dataset.vOn)[name];
-      if (wires) steps.push([element, wires]);
-    };
-    const key = event.key && `${type}.${KEYS[event.key] ?? event.key.toLowerCase()}`;
-    for (let at = event.target; at; at = event.bubbles ? at.parentElement : null) {
-      find(at, type);
-      if (key) find(at, key);
-    }
-    if (type === 'click') for (const element of reach(document, '[data-v-on*="click.outside"]')) if (!element.contains(event.target)) find(element, 'click.outside');
-    if (type === 'submit' && steps.length && !event.target.hasAttribute('action')) event.preventDefault();
-    for (const [element, wires] of steps) for (const [state, value] of wires) keepState(element, state, work(value, element));
-  }, true);
-}
-
-for (const type of ['input', 'change']) {
-  document.addEventListener(type, ({ target }) => {
-    const key = target.dataset?.vBind;
-    if (key) keepState(target, key, typed(target, stateOf(holder(target, key))[key]));
-  }, true);
-}
-document.addEventListener('reset', ({ target }) => setTimeout(() => {
-  for (const field of target.querySelectorAll('[data-v-bind]')) keepState(field, field.dataset.vBind, typed(field, stateOf(holder(field, field.dataset.vBind))[field.dataset.vBind]));
-}));
-show(document);
-
 const listed = (text) => (text ?? '').split(' ').filter(Boolean);
 
 /** Shows what a form with `data-into` finds without leaving the page. */
@@ -382,7 +252,6 @@ const sent = new WeakMap(parts().map((part) => [part, part.outerHTML]));
 localise(document);
 setInterval(() => localise(document), 60_000);
 
-const ticks = (input) => input.type === 'checkbox' || input.type === 'radio';
 /** The fields of a form by name. Inputs that share a name are one field. */
 function byName(form) {
   const out = new Map();
@@ -392,23 +261,6 @@ function byName(form) {
     out.get(input.name).push(input);
   }
   return out;
-}
-
-/** What a field holds, or with `saved` what it held when the server sent it. */
-const values = (inputs, saved) => inputs.flatMap((input) => {
-  if (ticks(input)) return (saved ? input.defaultChecked : input.checked) ? [input.value] : [];
-  if (!input.options) return [saved ? input.defaultValue : input.value];
-  const on = [...input.options].filter((option) => (saved ? option.defaultSelected : option.selected));
-  return (on.length || input.multiple ? on : [...input.options].slice(0, 1)).map((option) => option.value);
-});
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-function fill(inputs, chosen) {
-  inputs.forEach((input, i) => {
-    if (ticks(input)) input.checked = chosen.includes(input.value);
-    else if (input.options) for (const option of input.options) option.selected = chosen.includes(option.value);
-    else if (input.type !== 'file') input.value = chosen[i] ?? input.value;
-  });
 }
 
 /** Treats what a form holds as saved. */
@@ -465,80 +317,13 @@ function merge(form, fresh) {
   return () => {
     const now = byName(form);
     for (const [name, mine, theirs] of typed) {
+      // The field may belong to a list or part that a state shows.
+      if (!now.has(name)) continue;
       fill(now.get(name), mine);
       if (theirs) dispute(form, name, now.get(name), theirs);
     }
     if (followed) announce(say('followed'), form);
   };
-}
-
-// `form.id` and the like give a field when one has that name.
-const attribute = (node, name) => node.getAttribute?.(name) ?? '';
-const keyOf = (node) => attribute(node, 'id') || attribute(node, 'data-key');
-/** Whether `old` can become `fresh`. */
-const alike = (old, fresh) => old.nodeName === fresh.nodeName && !keyOf(old) && !keyOf(fresh) && ['type', 'name'].every((name) => attribute(old, name) === attribute(fresh, name));
-const isElement = (node) => node.nodeType === Node.ELEMENT_NODE;
-/** What visitors and this script change themselves, and an update leaves as it is. */
-const own = (name) => name === 'open' || name === 'tabindex' || name === 'aria-busy';
-
-/**
- * Turns `old` into `fresh` and touches only what differs, so that everything else keeps its focus, its place while
- * scrolling and its running animations. Fields someone changed keep what they hold.
- */
-function morph(old, fresh) {
-  if (old.isEqualNode(fresh)) return;
-  if (!isElement(old)) { old.data = fresh.data; return; }
-  const field = old.matches('input:not([type="file"]), textarea, select');
-  const held = field && values([old]);
-  const touched = field && !same(held, values([old], true));
-  for (const { name } of [...old.attributes]) if (!own(name) && !fresh.hasAttribute(name)) old.removeAttribute(name);
-  for (const { name, value } of fresh.attributes) {
-    if (!own(name) && old.getAttribute(name) !== value) old.setAttribute(name, value);
-  }
-  // A message this script put here stays until the form is sent again.
-  if (!('error' in old.dataset || 'notice' in old.dataset) || fresh.childNodes.length) morphChildren(old, fresh);
-  if (field) fill([old], touched ? held : values([old], true));
-}
-
-function morphChildren(old, fresh) {
-  const next = [...fresh.childNodes];
-  const staying = new Set(next.map(keyOf));
-  const keyed = new Map();
-  for (const child of [...old.children]) {
-    if (!keyOf(child)) continue;
-    if (staying.has(keyOf(child))) keyed.set(keyOf(child), child); else child.remove();
-  }
-  let at = old.firstChild;
-  next.forEach((child, i) => {
-    while (at && !isElement(at) && isElement(child)) at = drop(at);
-    const match = keyOf(child) ? keyed.get(keyOf(child)) : counterpart(at, child, next.slice(i + 1));
-    if (!match || match.nodeName !== child.nodeName) return old.insertBefore(child, at);
-    if (!keyOf(match)) while (at !== match && !keyOf(at)) at = drop(at);
-    if (at === match) at = at.nextSibling;
-    else if (old.moveBefore) old.moveBefore(match, at);
-    else old.insertBefore(match, at);
-    // A live form is merged by itself.
-    if (!(match instanceof HTMLFormElement && isLive(match))) morph(match, child);
-  });
-  while (at) at = drop(at);
-}
-function drop(node) {
-  const next = node.nextSibling;
-  node.remove();
-  return next;
-}
-
-/** The child from `at` on that becomes `child`, or nothing when `child` is new. `later` are the children after it. */
-function counterpart(at, child, later) {
-  if (!at) return null;
-  if (!isElement(child)) return at.nodeType === child.nodeType ? at : null;
-  if (at.isEqualNode(child)) return at;
-  if (later.some((other) => at.isEqualNode(other))) return null;
-  const rest = [];
-  for (let node = at; node; node = node.nextElementSibling) if (alike(node, child)) rest.push(node);
-  const equal = rest.find((node) => node.isEqualNode(child));
-  if (equal || rest[0] === at) return equal ?? at;
-  return later.some((other) => alike(at, other)) ? null : rest[0];
 }
 
 /** The page shows something deleted. A form keeps what was typed but cannot be sent. */
@@ -550,6 +335,8 @@ function gone() {
     for (const button of form.querySelectorAll('button:not([type="button"])')) button.disabled = true;
   }
 }
+
+apart = (element) => element instanceof HTMLFormElement && isLive(element);
 
 let asked = 0;
 let ended = false;

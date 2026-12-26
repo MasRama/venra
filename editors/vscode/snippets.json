@@ -123,5 +123,21 @@
       "</${3:div}>"
     ],
     "description": "Something the browser keeps for an element"
+  },
+  "Computed": {
+    "prefix": "@computed",
+    "body": [
+      "@computed ${1:left} = ${0:items.len()}"
+    ],
+    "description": "A value that follows from states"
+  },
+  "Function": {
+    "prefix": "@fn",
+    "body": [
+      "@fn ${1:add}(${2})",
+      "  $0",
+      "@end"
+    ],
+    "description": "Steps with a name, for events to call"
   }
 }

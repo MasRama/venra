@@ -51,6 +51,11 @@ test('directives and the Blood in them', () => {
   for (const word of ['@else', '@empty', '@end']) expect(word, [[word, 'keyword.control']]);
 });
 
+test('a function is Blood up to its end', () => {
+  const pieces = expect('@computed left = items.len()\n@fn add(title: str)\n  if n < 3 { return }\n@end\n<b>x</b>', [['@computed', 'storage.type'], ['@fn', 'storage.type'], ['add', 'entity.name.function.venra'], ['return', 'keyword.control.blood'], ['b', 'entity.name.tag']]);
+  assert.equal(pieces.filter((piece) => piece.scopes.includes('directive.venra')).length, 3);
+});
+
 test('values in text and in attributes', () => {
   expect('<b>{{ note.title() }}</b>', [['{{', 'punctuation.section.embedded'], ['title', 'entity.name.function.blood'], ['}}', 'punctuation.section.embedded'], ['b', 'entity.name.tag']]);
   const pieces = expect('<a class="x {{ view.when(on, "on") }}" href="/notes/{{ id }}">Go</a>', [['on', 'string.quoted.double.blood'], ['/notes/', 'string.quoted.double.html'], ['href', 'entity.other.attribute-name']]);
@@ -75,8 +80,8 @@ test('an at sign inside a tag or a line is only text', () => {
 });
 
 test('every view of the example application ends as plain HTML', () => {
-  const folder = new URL('../../app/src/', here);
-  const views = readdirSync(folder).filter((name) => name.endsWith('.venra'));
+  const folder = new URL('../../', here);
+  const views = ['app/src', 'tests/states/src'].flatMap((path) => readdirSync(new URL(path, folder)).filter((name) => name.endsWith('.venra')).map((name) => `${path}/${name}`));
   assert.ok(views.length > 0);
   for (const name of views) {
     const source = readFileSync(new URL(name, folder), 'utf8');

@@ -96,6 +96,40 @@
           }
         },
         {
+          "begin": "^\\s*(@fn)\\s+([a-z_][A-Za-z0-9_]*)?(.*)$",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.type.directive.venra"
+            },
+            "2": {
+              "name": "entity.name.function.venra"
+            },
+            "3": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            }
+          },
+          "end": "^\\s*(@end)\\s*$",
+          "endCaptures": {
+            "1": {
+              "name": "keyword.control.directive.venra"
+            }
+          },
+          "contentName": "meta.embedded.block.blood",
+          "patterns": [
+            {
+              "include": "source.blood.venra"
+            }
+          ]
+        },
+        {
           "match": "^\\s*(@for)\\s+(.*?)\\s+(in)\\s+(.*)$",
           "captures": {
             "1": {
@@ -140,7 +174,7 @@
           }
         },
         {
-          "match": "^\\s*(@(?:let|state))\\s+([A-Za-z_][A-Za-z0-9_]*)?(.*)$",
+          "match": "^\\s*(@(?:let|state|computed))\\s+([A-Za-z_][A-Za-z0-9_]*)?(.*)$",
           "captures": {
             "1": {
               "name": "storage.type.directive.venra"

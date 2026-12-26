@@ -97,11 +97,12 @@ Views become Blood code, so a misspelled field stops the build with the line of 
 | You want | In a view |
 | --- | --- |
 | Menus, tabs, filters, counters | `@state open = false` and `on:click="{{ open = !open }}"`, checked by the compiler and right before any script runs |
+| Lists people edit before they save | `@state tasks: Vec<Task> = ..` with `@for`, `@if`, `@computed` and `@fn` in the browser |
 | Lists that change while people look | `data-live="notes.changed"`. Only the rows that differ are touched |
 | Search and pages without a page load | `data-into="list"` on the form or link |
 | Forms with errors, conflicts and uploads | An ordinary `<form>` |
 
-There is one program and one set of types, no API to write for your own pages, no `node_modules`, and one script of about 10 kB, compressed, for every page.
+There is one program and one set of types, no API to write for your own pages, no `node_modules`, and one script of about 13 kB, compressed, for every page.
 
 Choose Vue or React when the work itself happens in the browser: a drawing or document editor, dragging things around, use without a connection, or a component library you want from npm. An application can serve such a frontend too: put its build in `web/`.
 

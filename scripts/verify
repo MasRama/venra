@@ -9,5 +9,6 @@ blood check
 blood test
 blood build cli.main.main -o .run/venra
 (cd app && ../.run/venra views --check)
+(cd tests/states && ../../.run/venra views --check)
 tests/browser.sh
 tests/new-app.sh

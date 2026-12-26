@@ -1,0 +1,243 @@
+// Made by `venra views` from src/page.venra. Change that file, not this one.
+namespace states.page
+
+pub fn page(given: [Task], cities: [str]) -> view.Html { // src/page.venra:2
+    let venra_out = view.Markup.new()
+    venra_out.raw("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <title>States</title>\n  <script src=\"/venra.js\" type=\"module\"></script>\n</head>\n<body>\n")
+    {
+        let open = view.held(false) // src/page.venra:11
+        let count: i64 = view.held(2) // src/page.venra:11
+        let size = view.held("m") // src/page.venra:11
+        let colour = view.held("red") // src/page.venra:11
+        let note = view.held("<b>&") // src/page.venra:11
+        venra_out.raw("<div id=\"box\"")
+        if view.never() {
+            open = false // src/page.venra:12
+        }
+        if view.never() {
+            open = false // src/page.venra:12
+        }
+        venra_out.raw(" data-v-state=\"{&quot;states.page.page.open&quot;:")
+        venra_out.known(open) // src/page.venra:12
+        venra_out.raw(",&quot;states.page.page.count&quot;:")
+        venra_out.known(count) // src/page.venra:12
+        venra_out.raw(",&quot;states.page.page.size&quot;:")
+        venra_out.known(size) // src/page.venra:12
+        venra_out.raw(",&quot;states.page.page.colour&quot;:")
+        venra_out.known(colour) // src/page.venra:12
+        venra_out.raw(",&quot;states.page.page.note&quot;:")
+        venra_out.known(note) // src/page.venra:12
+        venra_out.raw("}\" data-v-on=\"{&quot;keydown.escape&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;],false]],&quot;click.outside&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;],false]]}\">\n  <button type=\"button\" aria-expanded=\"")
+        venra_out.put(open) // src/page.venra:13
+        venra_out.raw("\"")
+        if view.never() {
+            open = view.held(!open) // src/page.venra:13
+            count = view.held((count + 1)) // src/page.venra:13
+        }
+        venra_out.raw(" data-v-show=\"{&quot;aria-expanded&quot;:[&quot;text&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;]]}\" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;],[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;]]],[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.count&quot;],[&quot;+&quot;,[&quot;$$&quot;,&quot;states.page.page.count&quot;],1]]]}\">Menu</button>\n  <p id=\"menu\"")
+        venra_out.attribute("hidden", !open) // src/page.venra:14
+        venra_out.raw(" data-v-show=\"{&quot;hidden?&quot;:[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.open&quot;]]}\">Shown</p>\n  <input id=\"count\" type=\"number\"")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.count&quot;]\"")
+        venra_out.filled(count) // src/page.venra:15
+        venra_out.raw(">\n  <select")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.size&quot;]\"")
+        view.fits_a_field(size) // src/page.venra:16
+        venra_out.raw("><option>s</option><option>m</option></select>\n  <input type=\"radio\" name=\"c\" value=\"red\"")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.colour&quot;]\"")
+        view.fits_a_field(colour) // src/page.venra:17
+        venra_out.raw("><input type=\"radio\" name=\"c\" value=\"blue\" id=\"blue\"")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.colour&quot;]\"")
+        view.fits_a_field(colour) // src/page.venra:17
+        venra_out.raw(">\n  <textarea")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.note&quot;]\"")
+        view.fits_a_field(note) // src/page.venra:18
+        venra_out.raw("></textarea>\n  <output><v-text data-v-show=\"{&quot;&quot;:[&quot;text&quot;,[&quot;$$&quot;,&quot;states.page.page.size&quot;],&quot; &quot;,[&quot;$$&quot;,&quot;states.page.page.colour&quot;],&quot; &quot;,[&quot;if&quot;,[&quot;>&quot;,[&quot;$$&quot;,&quot;states.page.page.count&quot;],3],&quot;many&quot;,&quot;few&quot;],&quot; &quot;,[&quot;$$&quot;,&quot;states.page.page.note&quot;],&quot; &quot;,[&quot;len&quot;,[&quot;$$&quot;,&quot;states.page.page.note&quot;]]]}\">")
+        venra_out.put("$size $colour ${if count > 3 { "many" } else { "few" }} $note ${note.len()}") // src/page.venra:19
+        venra_out.raw("</v-text></output>\n  <a id=\"find\" href=\"/find/")
+        venra_out.part(note) // src/page.venra:20
+        venra_out.raw("?n=")
+        venra_out.part(count) // src/page.venra:20
+        venra_out.raw("\" data-v-show=\"{&quot;href&quot;:[&quot;text&quot;,&quot;/find/&quot;,[&quot;part&quot;,[&quot;$$&quot;,&quot;states.page.page.note&quot;]],&quot;?n=&quot;,[&quot;part&quot;,[&quot;$$&quot;,&quot;states.page.page.count&quot;]]]}\">Find</a>\n</div>")
+    }
+    venra_out.raw("\n<p id=\"away\">Away</p>\n\n")
+    {
+        let tasks: Vec<Task> = view.held(given.to_vec()) // src/page.venra:24
+        let title = view.held("") // src/page.venra:24
+        let next: i64 = view.held(3) // src/page.venra:24
+        let only = view.held(false) // src/page.venra:24
+        let shown = view.held(tasks.filter({ t => (!only || !t.done) })) // src/page.venra:25
+        let left = view.held(tasks.filter({ t => !t.done }).len()) // src/page.venra:26
+        if view.never() {
+            if title.trim().is_empty() { // src/page.venra:27
+            return view.no_html() // src/page.venra:27
+            } // src/page.venra:27
+            let Task { id: _, title: _, done: _, tags: _ } = Task { id: view.held(next), title: view.held(title.trim()), done: false, tags: [] } // src/page.venra:27
+            tasks.push(Task { id: view.held(next), title: view.held(title.trim()), done: false, tags: [] }) // src/page.venra:27
+            next = view.held((next + 1)) // src/page.venra:27
+            title = "" // src/page.venra:27
+        }
+        if view.never() {
+            let all: bool = view.unknown() // src/page.venra:34
+            if all { // src/page.venra:34
+            tasks = view.held(tasks.map({ t => view.held(t) })) // src/page.venra:34
+            } else { // src/page.venra:34
+            tasks.clear() // src/page.venra:34
+            } // src/page.venra:34
+        }
+        venra_out.raw("<section id=\"tasks\" data-v-state=\"{&quot;states.page.page.tasks&quot;:")
+        venra_out.known(tasks) // src/page.venra:37
+        venra_out.raw(",&quot;states.page.page.title&quot;:")
+        venra_out.known(title) // src/page.venra:37
+        venra_out.raw(",&quot;states.page.page.next&quot;:")
+        venra_out.known(next) // src/page.venra:37
+        venra_out.raw(",&quot;states.page.page.only&quot;:")
+        venra_out.known(only) // src/page.venra:37
+        venra_out.raw("}\" data-v-let=\"{&quot;states.page.page.shown&quot;:[&quot;filter&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],&quot;t&quot;,[&quot;||&quot;,[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.only&quot;]],[&quot;!&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;t&quot;],&quot;done&quot;]]]],&quot;states.page.page.left&quot;:[&quot;len&quot;,[&quot;filter&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],&quot;t&quot;,[&quot;!&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;t&quot;],&quot;done&quot;]]]]}\" data-v-fn=\"{&quot;states.page.page.add&quot;:[[],[[&quot;if&quot;,[&quot;is_empty&quot;,[&quot;trim&quot;,[&quot;$$&quot;,&quot;states.page.page.title&quot;]]],[[&quot;return&quot;]],[]],[&quot;push&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],[&quot;new&quot;,&quot;id&quot;,[&quot;$$&quot;,&quot;states.page.page.next&quot;],&quot;title&quot;,[&quot;trim&quot;,[&quot;$$&quot;,&quot;states.page.page.title&quot;]],&quot;done&quot;,false,&quot;tags&quot;,[&quot;list&quot;]]],[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.next&quot;],[&quot;+&quot;,[&quot;$$&quot;,&quot;states.page.page.next&quot;],1]],[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.title&quot;],&quot;&quot;]]],&quot;states.page.page.mark&quot;:[[&quot;all&quot;],[[&quot;if&quot;,[&quot;$$&quot;,&quot;all&quot;],[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],[&quot;map&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],&quot;t&quot;,[&quot;$$&quot;,&quot;t&quot;]]]],[[&quot;clear&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;]]]]]]}\">\n  <form")
+        if view.never() {
+        }
+        venra_out.raw(" data-v-on=\"{&quot;submit&quot;:[[&quot;call&quot;,&quot;states.page.page.add&quot;]]}\"><input id=\"title\"")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.title&quot;]\"")
+        venra_out.filled(title) // src/page.venra:38
+        venra_out.raw("></form>\n  <label><input id=\"only\" type=\"checkbox\"")
+        venra_out.raw(" data-v-bind=\"[&quot;$$&quot;,&quot;states.page.page.only&quot;]\"")
+        venra_out.attribute("checked", only) // src/page.venra:39
+        venra_out.raw("> Only open</label>\n  <button type=\"button\" id=\"clear\"")
+        if view.never() {
+            let venra_given: bool = false // src/page.venra:40
+        }
+                venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;call&quot;,&quot;states.page.page.mark&quot;,false]]}\">Clear</button>\n  <ul>\n<template data-v-for=\"{&quot;in&quot;:[&quot;$$&quot;,&quot;states.page.page.shown&quot;],&quot;as&quot;:[&quot;states.page.page.task&quot;,&quot;states.page.page.i&quot;]}\">")
+                {
+                    let editing = view.held(false) // src/page.venra:43
+                    venra_out.raw("    <li id=\"task-")
+                    venra_out.raw("\" class=\"task ")
+                    venra_out.raw("\" data-v-state=\"{&quot;states.page.page.editing&quot;:")
+                    venra_out.known(editing) // src/page.venra:44
+                    venra_out.raw("}\" data-v-show=\"{&quot;id&quot;:[&quot;text&quot;,&quot;task-&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;id&quot;]],&quot;class&quot;:[&quot;text&quot;,&quot;task &quot;,[&quot;when&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;done&quot;],&quot;done&quot;]]}\">\n      <input type=\"checkbox\"")
+                    venra_out.raw(" data-v-bind=\"[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;done&quot;]\"")
+                        venra_out.raw(">\n<template data-v-if=\"[&quot;$$&quot;,&quot;states.page.page.editing&quot;]\">      <input class=\"edit\"")
+                        venra_out.raw(" data-v-bind=\"[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]\"")
+                        venra_out.raw(">\n")
+                        venra_out.raw("</template><!--v--><template data-v-if=\"[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;]]\">      <span><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.i&quot;]}\">")
+                        venra_out.raw("</v-text> <v-text data-v-show=\"{&quot;&quot;:[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]}\">")
+                        venra_out.raw("</v-text></span>\n")
+                    venra_out.raw("</template><!--v-->      <button type=\"button\" class=\"change\"")
+                    venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;],[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;]]]]}\">Change</button>\n      <button type=\"button\" class=\"remove\"")
+                    venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],[&quot;filter&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],&quot;t&quot;,[&quot;!=&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;t&quot;],&quot;id&quot;],[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;id&quot;]]]]]}\">Remove</button>\n      <button type=\"button\" class=\"tag\"")
+                            venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;push&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],[&quot;text&quot;,&quot;t&quot;,[&quot;len&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;]]]]]}\">Tag</button>\n<template data-v-for=\"{&quot;in&quot;:[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],&quot;as&quot;:[&quot;states.page.page.tag&quot;,&quot;states.page.page.n&quot;]}\">      <i")
+                            venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;remove&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],[&quot;$$&quot;,&quot;states.page.page.n&quot;]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.tag&quot;]}\">")
+                            venra_out.raw("</v-text></i>\n")
+                    venra_out.raw("</template><!--v-->    </li>")
+                }
+                venra_out.raw("\n")
+            venra_out.raw("</template>")
+            let venra_next1: u64 = 0
+            for task in view.held(shown) { // src/page.venra:42
+                let i = venra_next1
+                venra_next1 = i + 1
+                {
+                    let editing = view.held(false) // src/page.venra:43
+                    venra_out.raw("    <li id=\"task-")
+                    venra_out.put(task.id) // src/page.venra:44
+                    venra_out.raw("\" class=\"task ")
+                    venra_out.put(view.when(task.done, "done")) // src/page.venra:44
+                    venra_out.raw("\" data-v-state=\"{&quot;states.page.page.editing&quot;:")
+                    venra_out.known(editing) // src/page.venra:44
+                    venra_out.raw("}\" data-v-show=\"{&quot;id&quot;:[&quot;text&quot;,&quot;task-&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;id&quot;]],&quot;class&quot;:[&quot;text&quot;,&quot;task &quot;,[&quot;when&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;done&quot;],&quot;done&quot;]]}\">\n      <input type=\"checkbox\"")
+                    venra_out.raw(" data-v-bind=\"[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;done&quot;]\"")
+                    venra_out.attribute("checked", task.done) // src/page.venra:45
+                        venra_out.raw(">\n<template data-v-if=\"[&quot;$$&quot;,&quot;states.page.page.editing&quot;]\">      <input class=\"edit\"")
+                        venra_out.raw(" data-v-bind=\"[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]\"")
+                        venra_out.raw(">\n")
+                    venra_out.raw("</template>")
+                    if editing { // src/page.venra:46
+                        venra_out.raw("      <input class=\"edit\"")
+                        venra_out.raw(" data-v-bind=\"[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]\"")
+                        venra_out.filled(task.title) // src/page.venra:47
+                        venra_out.raw(">\n")
+                    }
+                        venra_out.raw("<!--v--><template data-v-if=\"[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;]]\">      <span><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.i&quot;]}\">")
+                        venra_out.raw("</v-text> <v-text data-v-show=\"{&quot;&quot;:[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]}\">")
+                        venra_out.raw("</v-text></span>\n")
+                    venra_out.raw("</template>")
+                    if !(editing) { // src/page.venra:48
+                        venra_out.raw("      <span><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.i&quot;]}\">")
+                        venra_out.put(i) // src/page.venra:49
+                        venra_out.raw("</v-text> <v-text data-v-show=\"{&quot;&quot;:[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;title&quot;]}\">")
+                        venra_out.put(task.title) // src/page.venra:49
+                        venra_out.raw("</v-text></span>\n")
+                    }
+                    venra_out.raw("<!--v-->      <button type=\"button\" class=\"change\"")
+                    if view.never() {
+                        let task = view.held(task)
+                        let i = view.held(i)
+                        editing = view.held(!editing) // src/page.venra:51
+                    }
+                    venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;],[&quot;!&quot;,[&quot;$$&quot;,&quot;states.page.page.editing&quot;]]]]}\">Change</button>\n      <button type=\"button\" class=\"remove\"")
+                    if view.never() {
+                        let task = view.held(task)
+                        let i = view.held(i)
+                        tasks = view.held(tasks.filter({ t => (t.id != task.id) })) // src/page.venra:52
+                    }
+                    venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;=&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],[&quot;filter&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;],&quot;t&quot;,[&quot;!=&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;t&quot;],&quot;id&quot;],[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;id&quot;]]]]]}\">Remove</button>\n      <button type=\"button\" class=\"tag\"")
+                    if view.never() {
+                        let task = view.held(task)
+                        let i = view.held(i)
+                        task.tags.push("t${task.tags.len()}") // src/page.venra:53
+                    }
+                            venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;push&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],[&quot;text&quot;,&quot;t&quot;,[&quot;len&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;]]]]]}\">Tag</button>\n<template data-v-for=\"{&quot;in&quot;:[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],&quot;as&quot;:[&quot;states.page.page.tag&quot;,&quot;states.page.page.n&quot;]}\">      <i")
+                            venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;remove&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],[&quot;$$&quot;,&quot;states.page.page.n&quot;]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.tag&quot;]}\">")
+                            venra_out.raw("</v-text></i>\n")
+                        venra_out.raw("</template>")
+                        let venra_next2: u64 = 0
+                        for tag in view.held(task.tags) { // src/page.venra:54
+                            let n = venra_next2
+                            venra_next2 = n + 1
+                            venra_out.raw("      <i")
+                            if view.never() {
+                                let task = view.held(task)
+                                let i = view.held(i)
+                                let tag = view.held(tag)
+                                let n = view.held(n)
+                                view.take_out(mut task.tags, n) // src/page.venra:55
+                            }
+                            venra_out.raw(" data-v-on=\"{&quot;click&quot;:[[&quot;remove&quot;,[&quot;.&quot;,[&quot;$$&quot;,&quot;states.page.page.task&quot;],&quot;tags&quot;],[&quot;$$&quot;,&quot;states.page.page.n&quot;]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.tag&quot;]}\">")
+                            venra_out.put(tag) // src/page.venra:55
+                            venra_out.raw("</v-text></i>\n")
+                        }
+                    venra_out.raw("<!--v-->    </li>")
+                }
+                venra_out.raw("\n")
+            }
+            venra_out.raw("<!--v--><template data-v-if=\"[&quot;is_empty&quot;,[&quot;$$&quot;,&quot;states.page.page.shown&quot;]]\">    <li class=\"none\">Nothing left in ")
+            venra_out.put(cities[0]) // src/page.venra:59
+            venra_out.raw("</li>\n")
+        venra_out.raw("</template>")
+        if (shown).is_empty() { // src/page.venra:58
+            venra_out.raw("    <li class=\"none\">Nothing left in ")
+            venra_out.put(cities[0]) // src/page.venra:59
+            venra_out.raw("</li>\n")
+        }
+        venra_out.raw("<!--v-->  </ul>\n  <p id=\"left\"><v-text data-v-show=\"{&quot;&quot;:[&quot;$$&quot;,&quot;states.page.page.left&quot;]}\">")
+        venra_out.put(left) // src/page.venra:62
+        venra_out.raw("</v-text> of <v-text data-v-show=\"{&quot;&quot;:[&quot;len&quot;,[&quot;$$&quot;,&quot;states.page.page.tasks&quot;]]}\">")
+        venra_out.put(tasks.len()) // src/page.venra:62
+            venra_out.raw("</v-text></p>\n<template data-v-if=\"[&quot;==&quot;,[&quot;$$&quot;,&quot;states.page.page.left&quot;],0]\">  <p id=\"mood\">Done</p>\n")
+        venra_out.raw("</template>")
+        if (left == 0) { // src/page.venra:63
+            venra_out.raw("  <p id=\"mood\">Done</p>\n")
+        }
+            venra_out.raw("<!--v--><template data-v-if=\"[&quot;&amp;&amp;&quot;,[&quot;!&quot;,[&quot;==&quot;,[&quot;$$&quot;,&quot;states.page.page.left&quot;],0]],[&quot;&lt;&quot;,[&quot;$$&quot;,&quot;states.page.page.left&quot;],2]]\">  <p id=\"mood\">Nearly</p>\n")
+        venra_out.raw("</template>")
+        if (!((left == 0)) && ((left < 2))) { // src/page.venra:65
+            venra_out.raw("  <p id=\"mood\">Nearly</p>\n")
+        }
+            venra_out.raw("<!--v--><template data-v-if=\"[&quot;&amp;&amp;&quot;,[&quot;!&quot;,[&quot;==&quot;,[&quot;$$&quot;,&quot;states.page.page.left&quot;],0]],[&quot;!&quot;,[&quot;&lt;&quot;,[&quot;$$&quot;,&quot;states.page.page.left&quot;],2]]]\">  <p id=\"mood\">Busy</p>\n")
+        venra_out.raw("</template>")
+        if (!((left == 0)) && !((left < 2))) { // src/page.venra:67
+            venra_out.raw("  <p id=\"mood\">Busy</p>\n")
+        }
+        venra_out.raw("<!--v--></section>")
+    }
+    venra_out.raw("\n</body>\n</html>\n")
+    (move venra_out).html()
+}
