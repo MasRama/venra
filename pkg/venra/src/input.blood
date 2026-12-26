@@ -47,6 +47,24 @@ pub fn Input.from_json(bytes: [u8]) -> Input {
     input
 }
 
+/// Whether a browser sent the body from a form without a script.
+priv fn is_plain_form(content_type: str) -> bool { std.text.ascii_lower_str(content_type).starts_with("application/x-www-form-urlencoded") }
+
+priv fn form_fields(bytes: [u8]) -> Vec<(str, str)> { http.Form.parse(std.text.from_utf8_slice(bytes) ?? "") }
+
+/// Reads the body of a plain form. Of a name that comes twice, the first value counts.
+pub fn Input.from_form(bytes: [u8]) -> Input {
+    let j = Json.object()
+    let seen: Vec<str> = []
+    for field in form_fields(bytes) {
+        if seen.contains(field.0) { continue }
+        seen.push(field.0.clone())
+        j.text(field.0, field.1)
+    }
+    let text = (move j).done()
+    Input.from_json(text)
+}
+
 /// Records a problem with `field`.
 pub fn Input.reject(mut i: Input, field: str, message: str) {
     for e in mut i.errors {

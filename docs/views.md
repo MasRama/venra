@@ -212,7 +212,7 @@ Hiding a button protects nothing: the route it calls needs its own rule.
 
 ## Forms
 
-The layout loads `/venra.js`, a small script that is part of the framework. It sends any form whose `action` starts with `/api/` as JSON, with CSRF protection. These forms need JavaScript.
+The layout loads `/venra.js`, a small script that is part of the framework. It sends any form whose `action` starts with `/api/` as JSON, with CSRF protection. These forms need JavaScript. Any other `method="post"` form is sent by the browser itself, and has to bring the token in a field, up to 64 KB in all: `<input type="hidden" name="csrf_token" value="{{ csrf }}">`, with `c.csrf` from the route.
 
 ```html
 <form action="/api/notes" method="post" data-then="/notes">

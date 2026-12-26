@@ -14,6 +14,9 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
             params.push(p)
         }
     }
+    let kind = header_of(req, "content-type")
+    let csrf = header_of(req, "x-csrf-token")
+    if csrf.len() == 0 && is_plain_form(kind) { csrf = http.Form.get_cloned(form_fields(req.body_bytes()), CSRF_COOKIE) ?? "" }
     Incoming {
         route,
         method: req.method(),
@@ -23,13 +26,13 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
         body: req.body_bytes().to_vec(),
         cookies: header_of(req, "cookie"),
         host: std.text.ascii_lower_str(header_of(req, "host")),
-        csrf: header_of(req, "x-csrf-token"),
+        csrf,
         request_id: header_of(req, "x-request-id"),
         forwarded: req.header("x-forwarded-for"),
         test_ip: req.header("x-test-ip"),
         user_agent: req.header("user-agent"),
         if_none_match: header_of(req, "if-none-match"),
-        content_type: header_of(req, "content-type"),
+        content_type: kind,
         accepts_gzip: header_of(req, "accept-encoding").contains("gzip"),
         ip: Connections.address(meta.conn_id.raw()),
         started: Runtime.now(),

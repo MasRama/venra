@@ -1,0 +1,68 @@
+namespace venra
+
+/// Pages without a script: a form, and a way in through another service.
+layer Desk: Feature needs { Feature, Runtime, sql.Db } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("desk")
+        app.sign_in_page("/login")
+        app.get("/login", "login", .Public)
+        app.get("/desk", "desk", .SignedIn)
+        app.post("/desk", "write", .SignedIn)
+        app.post("/enter/{id}", "enter", .Public)
+        app.post("/leave", "leave", .Public)
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature != "desk" { return Feature.handle(mut c)? }
+        match c.route {
+            "enter" => {
+                if sign_in_as(mut c, c.param(0))? { c.go_to("/desk") } else { c.go_to("/login") }
+            }
+            "leave" => {
+                sign_out(mut c)?
+                c.go_to("/login")
+            }
+            "write" => {
+                let form = c.input()
+                let title = form.text("title", TextRule { min: 1, min_message: "Title is required" })
+                form.check()?
+                done_plain(title)
+            }
+            _ => done_plain(c.route),
+        }
+    }
+    ..
+}
+
+priv fn form(path: str, cookies: str, body: str) -> http.TestReq {
+    http.TestReq.new(.Post, path).header("Cookie", "csrf_token=secret; $cookies").body_text(body).header("Content-Type", "application/x-www-form-urlencoded")
+}
+
+test "a plain form works with its token, and another service can sign an account in" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Desk,
+    } {
+        try_out()?
+        let id = administrator()?.id
+        assert (visitor().get("/desk")?.header("location") ?? "") == "/login?next=%2Fdesk"
+        provide { Connections.Memory, Web(Runtime.config()) } {
+            assert http.call_exchange(form("/enter/$id", "", "")).status == 403
+            assert http.call_exchange(form("/enter/$id", "", "csrf_token=wrong")).status == 403
+            assert (http.call_exchange(form("/enter/nobody", "", "csrf_token=secret")).header("location") ?? "") == "/login"
+            let entered = http.call_exchange(form("/enter/$id", "", "csrf_token=secret"))
+            let cookie = (entered.header("set-cookie") ?? "").to_owned()
+            let session = cookie.split(";")[0].clone()
+            assert (entered.header("location") ?? "") == "/desk" && session.starts_with("auth_id=")
+            assert http.call_exchange(form("/desk", session, "csrf_token=secret&title=Two+words%21&title=x")).body_text()?.contains("Two words!")
+            assert http.call_exchange(form("/desk", session, "csrf_token=secret&title=")).status == 422
+            assert http.call_exchange(form("/leave", session, "csrf_token=secret")).status == 303
+            assert (http.call_exchange(form("/desk", session, "csrf_token=secret&title=x")).header("location") ?? "").starts_with("/login")
+        }
+    }
+}
