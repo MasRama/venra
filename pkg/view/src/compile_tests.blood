@@ -1,14 +1,14 @@
-namespace cli
+namespace view
 
-priv fn body(template: str) -> str fails { Problem } {
+priv fn body(template: str) -> str fails { Mistake } {
     let code = compile_views("src/t.venra", "app.t", "@view t(x: str)\n$template\n@end\n")?
-    let from = std.text.find(code, "venra.Markup.new()\n") ?? 0
+    let from = std.text.find(code, "view.Markup.new()\n") ?? 0
     let rest: view str = code[from + 19..]
     rest.to_owned()
 }
 
 priv fn refused_with(template: str) -> str {
-    try { body(template)? } catch { Problem { what } => what }
+    try { body(template)? } catch { Mistake { what } => what }
 }
 
 test "a template becomes one function for each view" {
@@ -17,8 +17,8 @@ test "a template becomes one function for each view" {
 // Made by `venra views` from src/notes.venra. Change that file, not this one.
 namespace app.notes
 
-priv fn list(notes: [Note]) -> venra.Html { // src/notes.venra:1
-    let venra_out = venra.Markup.new()
+priv fn list(notes: [Note]) -> view.Html { // src/notes.venra:1
+    let venra_out = view.Markup.new()
     venra_out.raw("<ul>\\n")
     let venra_none1 = true
     for note in notes { // src/notes.venra:3
@@ -63,12 +63,12 @@ test "conditions, notes, names and wrapping" {
 }
 
 test "slots, cases, counting and attributes that may be left out" {
-    let framed = compile_views("src/t.venra", "app.t", "@pub view shell(title: str, body: venra.Html) with actions, side_note\n{{ slots.actions }}{{ body }}\n@end\n")?
-    assert framed.contains("pub struct ShellSlots { pub actions: venra.Html = venra.no_html(), pub side_note: venra.Html = venra.no_html() }")
-    assert framed.contains("pub fn shell(title: str, body: venra.Html, slots: ShellSlots = ShellSlots {}) -> venra.Html {")
+    let framed = compile_views("src/t.venra", "app.t", "@pub view shell(title: str, body: view.Html) with actions, side_note\n{{ slots.actions }}{{ body }}\n@end\n")?
+    assert framed.contains("pub struct ShellSlots { pub actions: view.Html = view.no_html(), pub side_note: view.Html = view.no_html() }")
+    assert framed.contains("pub fn shell(title: str, body: view.Html, slots: ShellSlots = ShellSlots {}) -> view.Html {")
     assert body("@wrap shell(\"T\")\n@slot actions\n<b>a</b>\n@end\nrest\n@end")?.trim() == """
-let venra_out2 = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+let venra_out2 = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         {
             venra_out2.raw("<b>a</b>\\n")
@@ -123,14 +123,14 @@ test "mistakes name their line" {
 test "a state lives in its element, for the server and the browser" {
     let code = body("@state open = false, count = 2, name: str = x\n<div class=\"a\" title=\"n {{ x }}: {{ count }}\" hidden?=\"{{ !open }}\">\n<b on:click=\"{{ open = !open; count = count + 1 }}\">{{ count }}</b>\n</div>\n{{ x }}")?
     for part in [
-        "let open = venra.held(false) // src/t.venra:2\n", "let count: i64 = venra.held(2)", "let name: str = venra.held(x)",
+        "let open = view.held(false) // src/t.venra:2\n", "let count: i64 = view.held(2)", "let name: str = view.held(x)",
         "data-v-state=\\\"{&quot;t.t.open&quot;:\")", ".known(open)", ".attribute(\"hidden\", !open)",
         "&quot;hidden?&quot;:[&quot;!&quot;,[&quot;$$$$&quot;,&quot;t.t.open&quot;]]",
         "&quot;title&quot;:[&quot;text&quot;,&quot;n &quot;,\")", ".known(x)",
-        "if venra.never() {\n", "open = venra.held(!open)", "count = venra.held(count + 1)",
+        "if view.never() {\n", "open = view.held(!open)", "count = view.held(count + 1)",
         "[&quot;t.t.count&quot;,[&quot;+&quot;,[&quot;$$$$&quot;,&quot;t.t.count&quot;],1]]", "<v-text data-v-show=", "</v-text></b>",
     ] { if !code.contains(part) { assert "$part is missing in $code" == "" } }
-    assert body("@state q = \"\"\n<div><input type=\"search\" bind=\"{{ q }}\"><p hidden?=\"{{ !venra.finds(x.name, q) }}\"></p></div>")?.contains(".filled(q)")
+    assert body("@state q = \"\"\n<div><input type=\"search\" bind=\"{{ q }}\"><p hidden?=\"{{ !view.finds(x.name, q) }}\"></p></div>")?.contains(".filled(q)")
     assert body("@state on = true\n<label><input type=\"checkbox\" bind=\"{{ on }}\"></label>")?.contains(".attribute(\"checked\", on)")
     assert body("@for n in ns\n@state open = false\n<li id=\"n-{{ n }}\"></li>\n@empty\nnone\n@end")?.contains("venra_none1")
 }

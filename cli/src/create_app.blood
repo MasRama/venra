@@ -68,6 +68,11 @@ pub fn pin(version: str) -> str {
     if commit { "rev: \"$version\"" } else { "tag: \"$version\"" }
 }
 
+/// The code of the template `source`, which this command brought along or wrote itself.
+priv fn compiled(file: str, namespace_name: str, source: str) -> str fails { Problem } {
+    try { view.compile_views(file, namespace_name, source)? } catch { view.Mistake { what } => fail problem(what) }
+}
+
 /// Writes a new application and locks its dependencies.
 pub fn create_app(order: Order) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let name = last_part(order.folder)
@@ -83,7 +88,7 @@ pub fn create_app(order: Order) -> u8 needs { std.sys.Fs, std.sys.Process, std.s
         std.sys.Fs.write_atomic(path, text)?
         if f.0.ends_with(ENDING) {
             let stem = std.text.strip_suffix(std.text.strip_prefix(f.0, "src/") ?? "", ENDING) ?? ""
-            std.sys.Fs.write_atomic(made_path(path), compile_views(f.0, "app.$stem", text)?)?
+            std.sys.Fs.write_atomic(made_path(path), compiled(f.0, "app.$stem", text)?)?
         }
     }
     say("Created ${order.folder}. Fetching the framework...")

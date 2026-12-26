@@ -1,0 +1,6 @@
+namespace venra
+
+test "a path from a query stays in this application" {
+    for path in ["/", "/notes?page=2"] { assert local_path(path) == path }
+    for path in ["", "notes", "//elsewhere.example", "/\\elsewhere.example", "/\t/elsewhere.example", "https://elsewhere.example"] { assert local_path(path) == "/" }
+}

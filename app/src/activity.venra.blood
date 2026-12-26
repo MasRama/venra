@@ -1,10 +1,10 @@
 // Made by `venra views` from src/activity.venra. Change that file, not this one.
 namespace app.activity
 
-priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [venra.ActivityType], number: i64, last: i64, query: str) -> venra.Html { // src/activity.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out2 = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [venra.ActivityType], number: i64, last: i64, query: str) -> view.Html { // src/activity.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out2 = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         {
             venra_out2.raw("<span class=\"total live\" id=\"total\" data-live=\"activity.recorded\">")
@@ -32,7 +32,7 @@ priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [
             venra_out1.raw("</option>\n")
         }
         venra_out1.raw("  </datalist>\n</form>\n\n<section class=\"window\" id=\"feed\"")
-        venra_out1.attribute("data-live", venra.when(number == 1, "activity.recorded")) // src/activity.venra:30
+        venra_out1.attribute("data-live", view.when(number == 1, "activity.recorded")) // src/activity.venra:30
         venra_out1.raw(" aria-labelledby=\"feed-title\">\n  <div class=\"window-bar\">\n    <h2 id=\"feed-title\">Event log</h2>\n    <span class=\"count\">Page ")
         venra_out1.put(number) // src/activity.venra:33
         venra_out1.raw(" / ")
@@ -54,7 +54,7 @@ priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [
                     venra_out1.raw("\">\n        <div>\n          <h4>")
                     venra_out1.put(e.label) // src/activity.venra:45
                     venra_out1.raw(" ")
-                    venra_out1.put(venra.clock(e.at)) // src/activity.venra:45
+                    venra_out1.put(view.clock(e.at)) // src/activity.venra:45
                     venra_out1.raw("</h4>\n          <p>\n            <b>")
                     venra_out1.put(e.subject) // src/activity.venra:47
                     venra_out1.raw("</b>\n")

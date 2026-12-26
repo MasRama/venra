@@ -1,4 +1,4 @@
-@view page(me: venra.Viewer, actor: venra.Actor, two_factor: venra.Html, sessions: [venra.Session])
+@view page(me: venra.Viewer, actor: venra.Actor, two_factor: view.Html, sessions: [venra.Session])
 @wrap app.layout.shell("Security", "/security", "Add a second sign-in step and see every device that can open your account.", me)
 <div class="settings">
   <section class="setting" aria-labelledby="two-factor-title">
@@ -32,7 +32,7 @@
               @if s.ip_address is .Some(ip)
               {{ ip }} ·
               @end
-              Active {{ venra.ago(s.last_seen_at ?? s.created_at) }} · Signed in {{ venra.day(s.created_at) }}
+              Active {{ view.ago(s.last_seen_at ?? s.created_at) }} · Signed in {{ view.day(s.created_at) }}
             </p>
           </div>
           @if !s.is_current(actor)
@@ -58,7 +58,7 @@
 @if since is .Some(at)
 <div class="state">
   <span class="mark on">On</span>
-  <p>Enabled {{ venra.day(at) }} · <span class?="{{ venra.when(left <= 2, "few") }}">{{ app.words.count(left, "recovery code", "recovery codes") }} left</span></p>
+  <p>Enabled {{ view.day(at) }} · <span class?="{{ view.when(left <= 2, "few") }}">{{ app.words.count(left, "recovery code", "recovery codes") }} left</span></p>
 </div>
 <div class="actions">
   <a class="button" href="/security?step=codes">New recovery codes</a>
@@ -118,7 +118,7 @@
 <div class="actions">
   <p class="error" data-error role="alert"></p>
   <a class="button" href="/security">Cancel</a>
-  <button class="primary {{ venra.when(danger, "danger") }}">{{ action }}</button>
+  <button class="primary {{ view.when(danger, "danger") }}">{{ action }}</button>
 </div>
 @end
 

@@ -30,7 +30,7 @@
 <tr id="role-{{ role.id }}">
   <td>
     <div class="who top">
-      <span class="badge {{ venra.when(protected, "admin") }}" aria-hidden="true">{{ app.words.short(role.name) }}</span>
+      <span class="badge {{ view.when(protected, "admin") }}" aria-hidden="true">{{ app.words.short(role.name) }}</span>
       <div>
         <strong>
           {{ role.name }}
@@ -54,7 +54,7 @@
     @else
     <ul class="grants">
       @for r in entry.reach
-      <li><strong>{{ r.label }}</strong><span class?="{{ venra.when(r.full, "full") }}">{{ if r.full { "Full access" } else { r.actions.clone() } }}</span></li>
+      <li><strong>{{ r.label }}</strong><span class?="{{ view.when(r.full, "full") }}">{{ if r.full { "Full access" } else { r.actions.clone() } }}</span></li>
       @end
     </ul>
     @end
@@ -147,7 +147,7 @@
       <div class="group-head" aria-hidden="true"><span>{{ app.words.phrase(group.resource) }}</span><span class="count" data-ticked></span></div>
       @for p in group.permissions
       @let about = "${group.resource} ${p.name} ${p.description ?? ""}"
-      <label class="grant" hidden?="{{ !venra.finds(about, find) }}">
+      <label class="grant" hidden?="{{ !view.finds(about, find) }}">
         <input type="checkbox" name="permissions[]" value="{{ p.slug }}" checked?="{{ granted.contains(p.slug) }}">
         <span>{{ p.name }}<small>{{ p.description }}</small></span>
       </label>

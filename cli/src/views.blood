@@ -25,7 +25,7 @@ pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Proble
         if path.ends_with(ENDING) {
             let inner = std.text.replace(std.text.strip_suffix(path, ENDING) ?? "", "/", ".")
             let source = std.sys.Fs.read_text(path) ?? { fail problem("Cannot read $path.") }
-            let code = try { compile_views(path, "$package.${inner[4..]}", source)? } catch { Problem { what } => {
+            let code = try { view.compile_views(path, "$package.${inner[4..]}", source)? } catch { view.Mistake { what } => {
                 mistakes.push(what)
                 continue
             } }
@@ -35,7 +35,7 @@ pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Proble
             if write { std.sys.Fs.write_atomic(made, code)? }
         } else if path.ends_with(made_path(ENDING)) {
             let source = std.text.strip_suffix(path, ".blood") ?? ""
-            if paths.contains(source) || !(std.sys.Fs.read_text(path) ?? "").starts_with(MADE) { continue }
+            if paths.contains(source) || !(std.sys.Fs.read_text(path) ?? "").starts_with(view.MADE) { continue }
             changed.push(path.clone())
             if write { std.sys.Fs.remove(path)? }
         }

@@ -1,9 +1,9 @@
 // Made by `venra views` from src/security.venra. Change that file, not this one.
 namespace app.security
 
-priv fn page(me: venra.Viewer, actor: venra.Actor, two_factor: venra.Html, sessions: [venra.Session]) -> venra.Html { // src/security.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+priv fn page(me: venra.Viewer, actor: venra.Actor, two_factor: view.Html, sessions: [venra.Session]) -> view.Html { // src/security.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         venra_out1.raw("<div class=\"settings\">\n  <section class=\"setting\" aria-labelledby=\"two-factor-title\">\n    <div>\n      <h2 id=\"two-factor-title\">Two-factor authentication</h2>\n      <p>After your password, sign-in also asks for a code from an authenticator app such as 1Password, Google Authenticator, or Authy.</p>\n    </div>\n    <div class=\"card\">\n")
         venra_out1.put(two_factor) // src/security.venra:10
@@ -24,9 +24,9 @@ priv fn page(me: venra.Viewer, actor: venra.Actor, two_factor: venra.Html, sessi
                 venra_out1.raw(" ·\n")
             }
             venra_out1.raw("              Active ")
-            venra_out1.put(venra.ago(s.last_seen_at ?? s.created_at)) // src/security.venra:35
+            venra_out1.put(view.ago(s.last_seen_at ?? s.created_at)) // src/security.venra:35
             venra_out1.raw(" · Signed in ")
-            venra_out1.put(venra.day(s.created_at)) // src/security.venra:35
+            venra_out1.put(view.day(s.created_at)) // src/security.venra:35
             venra_out1.raw("\n            </p>\n          </div>\n")
             if !s.is_current(actor) { // src/security.venra:38
                 venra_out1.raw("          <form action=\"/api/auth/sessions/")
@@ -49,13 +49,13 @@ priv fn page(me: venra.Viewer, actor: venra.Actor, two_factor: venra.Html, sessi
     (move venra_out).html()
 }
 
-priv fn state(since: Option<i64>, left: i64) -> venra.Html { // src/security.venra:57
-    let venra_out = venra.Markup.new()
+priv fn state(since: Option<i64>, left: i64) -> view.Html { // src/security.venra:57
+    let venra_out = view.Markup.new()
     if since is .Some(at) { // src/security.venra:58
         venra_out.raw("<div class=\"state\">\n  <span class=\"mark on\">On</span>\n  <p>Enabled ")
-        venra_out.put(venra.day(at)) // src/security.venra:61
+        venra_out.put(view.day(at)) // src/security.venra:61
         venra_out.raw(" · <span")
-        venra_out.attribute("class", venra.when(left <= 2, "few")) // src/security.venra:61
+        venra_out.attribute("class", view.when(left <= 2, "few")) // src/security.venra:61
         venra_out.raw(">")
         venra_out.put(app.words.count(left, "recovery code", "recovery codes")) // src/security.venra:61
         venra_out.raw(" left</span></p>\n</div>\n<div class=\"actions\">\n  <a class=\"button\" href=\"/security?step=codes\">New recovery codes</a>\n  <a class=\"button danger\" href=\"/security?step=off\">Turn off</a>\n</div>\n")
@@ -65,44 +65,44 @@ priv fn state(since: Option<i64>, left: i64) -> venra.Html { // src/security.ven
     (move venra_out).html()
 }
 
-priv fn start() -> venra.Html { // src/security.venra:74
-    let venra_out = venra.Markup.new()
+priv fn start() -> view.Html { // src/security.venra:74
+    let venra_out = view.Markup.new()
     venra_out.raw("<form class=\"step\" action=\"/api/auth/two-factor/setup\" method=\"post\" data-reveal=\"scan\">\n")
     venra_out.put(password_step("Confirm your password to start setup.", "Continue", false)) // src/security.venra:76
     venra_out.raw("\n</form>\n<form class=\"step\" id=\"scan\" action=\"/api/auth/two-factor/enable\" method=\"post\" data-reveal=\"codes\" hidden>\n  <div class=\"enroll\">\n    <img data-value=\"qr\" alt=\"QR code for your authenticator app\" width=\"176\" height=\"176\">\n    <div>\n      <p><strong>1.</strong> Scan the QR code with your authenticator app.</p>\n      <p class=\"muted\">Can't scan? Enter this key instead:</p>\n      <code class=\"secret\" data-value=\"secret\"></code>\n      <div class=\"field\">\n        <label for=\"code\"><strong>2.</strong> Enter the 6-digit code it shows.</label>\n        <input id=\"code\" name=\"code\" class=\"input code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"6\" placeholder=\"123456\" required autofocus>\n        <p class=\"error\" data-error=\"code\" role=\"alert\"></p>\n      </div>\n    </div>\n  </div>\n  <div class=\"actions\">\n    <p class=\"error\" data-error role=\"alert\"></p>\n    <a class=\"button\" href=\"/security\">Cancel</a>\n    <button class=\"primary\">Turn on</button>\n  </div>\n</form>\n")
     (move venra_out).html()
 }
 
-priv fn renew() -> venra.Html { // src/security.venra:100
-    let venra_out = venra.Markup.new()
+priv fn renew() -> view.Html { // src/security.venra:100
+    let venra_out = view.Markup.new()
     venra_out.raw("<form class=\"step\" action=\"/api/auth/two-factor/recovery-codes\" method=\"post\" data-reveal=\"codes\">\n")
     venra_out.put(password_step("Confirm your password to replace your recovery codes. Old codes stop working.", "Generate new codes", false)) // src/security.venra:102
     venra_out.raw("\n</form>\n")
     (move venra_out).html()
 }
 
-priv fn turn_off() -> venra.Html { // src/security.venra:106
-    let venra_out = venra.Markup.new()
+priv fn turn_off() -> view.Html { // src/security.venra:106
+    let venra_out = view.Markup.new()
     venra_out.raw("<form class=\"step\" action=\"/api/auth/two-factor/disable\" method=\"post\" data-then=\"/security\">\n")
     venra_out.put(password_step("Confirm your password to turn off two-factor authentication.", "Turn off", true)) // src/security.venra:108
     venra_out.raw("\n</form>\n")
     (move venra_out).html()
 }
 
-priv fn password_step(question: str, action: str, danger: bool) -> venra.Html { // src/security.venra:112
-    let venra_out = venra.Markup.new()
+priv fn password_step(question: str, action: str, danger: bool) -> view.Html { // src/security.venra:112
+    let venra_out = view.Markup.new()
     venra_out.raw("<div class=\"field\">\n  <label for=\"password\">")
     venra_out.put(question) // src/security.venra:114
     venra_out.raw("</label>\n  <input id=\"password\" name=\"password\" type=\"password\" class=\"input\" autocomplete=\"current-password\" required autofocus>\n  <p class=\"error\" data-error=\"password\" role=\"alert\"></p>\n</div>\n<div class=\"actions\">\n  <p class=\"error\" data-error role=\"alert\"></p>\n  <a class=\"button\" href=\"/security\">Cancel</a>\n  <button class=\"primary ")
-    venra_out.put(venra.when(danger, "danger")) // src/security.venra:121
+    venra_out.put(view.when(danger, "danger")) // src/security.venra:121
     venra_out.raw("\">")
     venra_out.put(action) // src/security.venra:121
     venra_out.raw("</button>\n</div>\n")
     (move venra_out).html()
 }
 
-priv fn codes(email: str) -> venra.Html { // src/security.venra:125
-    let venra_out = venra.Markup.new()
+priv fn codes(email: str) -> view.Html { // src/security.venra:125
+    let venra_out = view.Markup.new()
     venra_out.raw("<div class=\"codes\" id=\"codes\" hidden>\n  <h3>Save your recovery codes</h3>\n  <p>Each code signs you in once if you lose your authenticator. They are shown only now.</p>\n  <ol data-each=\"recoveryCodes\"><li></li></ol>\n  <div class=\"actions\">\n    <button type=\"button\" class=\"button\" data-press=\"copy\">Copy</button>\n    <button type=\"button\" class=\"button\" data-press=\"download\" value=\"")
     venra_out.put(email) // src/security.venra:132
     venra_out.raw("\">Download .txt</button>\n    <a class=\"primary\" href=\"/security\">I saved them</a>\n  </div>\n</div>\n")

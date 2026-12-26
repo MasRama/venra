@@ -27,7 +27,7 @@
   </datalist>
 </form>
 {{-- Older pages stay as they are, so that nothing moves while someone reads them. --}}
-<section class="window" id="feed" data-live?="{{ venra.when(number == 1, "activity.recorded") }}" aria-labelledby="feed-title">
+<section class="window" id="feed" data-live?="{{ view.when(number == 1, "activity.recorded") }}" aria-labelledby="feed-title">
   <div class="window-bar">
     <h2 id="feed-title">Event log</h2>
     <span class="count">Page {{ number }} / {{ last }}</span>
@@ -42,7 +42,7 @@
       @for e in day.lines
       <li class="event {{ e.kind }}">
         <div>
-          <h4>{{ e.label }} {{ venra.clock(e.at) }}</h4>
+          <h4>{{ e.label }} {{ view.clock(e.at) }}</h4>
           <p>
             <b>{{ e.subject }}</b>
             @if e.actor is .Some(id)

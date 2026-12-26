@@ -194,7 +194,7 @@ priv fn problem(status: u16, message: str) -> Outgoing needs { Feature } {
     outgoing_page(status, Feature.problem(status, message) ?? plain_problem(status, message))
 }
 
-priv fn outgoing_page(status: u16, html: Html) -> Outgoing {
+priv fn outgoing_page(status: u16, html: view.Html) -> Outgoing {
     let text = html.text()
     let bytes: [u8] = text
     Outgoing { status, kind: "text/html; charset=utf-8", body: bytes.to_vec(), headers: [("Cache-Control", "private, no-store")] }
@@ -207,7 +207,7 @@ priv fn turned_down(r: Incoming, no: Refusal) -> Outgoing needs { Feature, Runti
     let sign_in = false
     for route in Runtime.app().routes { if route.path == SIGN_IN_PATH { sign_in = true } }
     if sign_in && r.path != SIGN_IN_PATH && (no.status == 401 || no.code == "PASSWORD_CHANGE_REQUIRED") {
-        let m = Markup.new()
+        let m = view.Markup.new()
         m.part(if r.query.len() > 0 { "${r.path}?${r.query}" } else { r.path.clone() })
         let out = plain(303, "")
         out.headers.push(("Location", "$SIGN_IN_PATH?next=${(move m).html().text()}"))

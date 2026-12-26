@@ -1,4 +1,4 @@
-namespace cli
+namespace view
 
 /// The names one `@state` element holds.
 priv struct Held { names: Vec<str>, tags: u64 }
@@ -74,8 +74,8 @@ priv fn tokens_of(code: str) -> Vec<Token> {
 }
 
 /// The pieces of a string: `true` with the text itself, `false` with the code between `${` and `}`.
-priv fn string_parts(quoted: str) -> Vec<(bool, str)> fails { Problem } {
-    if quoted.len() < 2 || !quoted.ends_with("\"") { fail problem("A text is not closed with \"") }
+priv fn string_parts(quoted: str) -> Vec<(bool, str)> fails { Mistake } {
+    if quoted.len() < 2 || !quoted.ends_with("\"") { fail mistake("A text is not closed with \"") }
     let text = part(quoted, 1, quoted.len() - 1)
     let b: [u8] = text
     let out: Vec<(bool, str)> = []
@@ -84,7 +84,7 @@ priv fn string_parts(quoted: str) -> Vec<(bool, str)> fails { Problem } {
     while i < b.len {
         let next = if i + 1 < b.len { b[i + 1] } else { 0 }
         if b[i] == 92 {
-            plain.push(match next { 110 => 10, 116 => 9, 114 => 13, 34 | 92 | 36 => next, _ => fail problem("A live text knows \\n, \\t, \\r, \\\" and \\\\ only") })
+            plain.push(match next { 110 => 10, 116 => 9, 114 => 13, 34 | 92 | 36 => next, _ => fail mistake("A live text knows \\n, \\t, \\r, \\\" and \\\\ only") })
             i = i + 2
             continue
         }
@@ -100,7 +100,7 @@ priv fn string_parts(quoted: str) -> Vec<(bool, str)> fails { Problem } {
             to = from
             while to < b.len && b[to] != 125 { to = if b[to] == 34 { string_end(b, to) } else { to + 1 } }
         } else { while to < b.len && name_byte(b[to]) { to = to + 1 } }
-        if to <= from || to > b.len { fail problem("A $$ in a text stands before a name. For the sign itself write $$$$.") }
+        if to <= from || to > b.len { fail mistake("A $$ in a text stands before a name. For the sign itself write $$$$.") }
         out.push((true, plain.to_str() ?? ""))
         plain = []
         out.push((false, part(text, from, to)))
@@ -155,8 +155,8 @@ priv fn Reader.take(mut r: Reader, sign: str) -> bool {
     true
 }
 
-priv fn Reader.need(mut r: Reader, sign: str) fails { Problem } {
-    if !r.take(sign) { fail problem("$sign is missing before ${written(look(r))}") }
+priv fn Reader.need(mut r: Reader, sign: str) fails { Mistake } {
+    if !r.take(sign) { fail mistake("$sign is missing before ${written(look(r))}") }
 }
 
 priv fn written(t: Token) -> str {
@@ -167,7 +167,7 @@ priv const LEVELS: [[str; 6]; 5] = [
     ["||", "", "", "", "", ""], ["&&", "", "", "", "", ""], ["==", "!=", "<=", ">=", "<", ">"], ["+", "-", "", "", "", ""], ["*", "", "", "", "", ""],
 ]
 
-priv fn Reader.expression(mut r: Reader, level: u64) -> Live fails { Problem } {
+priv fn Reader.expression(mut r: Reader, level: u64) -> Live fails { Mistake } {
     if level == LEVELS.len { return r.single()? }
     let left = r.expression(level + 1)?
     while look(r) is .Sign(sign) {
@@ -183,7 +183,7 @@ priv fn Reader.expression(mut r: Reader, level: u64) -> Live fails { Problem } {
 /// What `/venra.js` can do with a text, and how many values each takes.
 priv const METHODS: [(str, u64); 5] = [("contains", 1), ("starts_with", 1), ("ends_with", 1), ("trim", 0), ("len", 0)]
 
-priv fn Reader.arguments(mut r: Reader, first: Vec<Live>, count: u64, name: str) -> Vec<Live> fails { Problem } {
+priv fn Reader.arguments(mut r: Reader, first: Vec<Live>, count: u64, name: str) -> Vec<Live> fails { Mistake } {
     let all = first.clone()
     r.need("(")?
     for i in 0..count {
@@ -194,32 +194,32 @@ priv fn Reader.arguments(mut r: Reader, first: Vec<Live>, count: u64, name: str)
     all
 }
 
-priv fn Reader.single(mut r: Reader) -> Live fails { Problem } {
+priv fn Reader.single(mut r: Reader) -> Live fails { Mistake } {
     if r.take("!") { return operation("!", [r.single()?]) }
     if r.take("-") { return operation("-", [fixed("0"), r.single()?]) }
     let value = r.primary()?
     while r.take(".") {
-        let .Name(name) = look(r) else { fail problem("A name is missing after the dot") }
+        let .Name(name) = look(r) else { fail mistake("A name is missing after the dot") }
         r.at = r.at + 1
         let count: Option<u64> = .None
         for m in METHODS { if m.0 == name { count = .Some(m.1) } }
-        let .Some(n) = count else { fail problem("A live value cannot use .$name. It knows .contains, .starts_with, .ends_with, .trim and .len. Name other values with @let, above @state.") }
+        let .Some(n) = count else { fail mistake("A live value cannot use .$name. It knows .contains, .starts_with, .ends_with, .trim and .len. Name other values with @let, above @state.") }
         value = operation(name, r.arguments([value], n, name)?)
     }
     value
 }
 
-priv fn Reader.block(mut r: Reader) -> Live fails { Problem } {
+priv fn Reader.block(mut r: Reader) -> Live fails { Mistake } {
     r.need("{")?
     let value = r.expression(0)?
     r.need("}")?
     value
 }
 
-priv fn Reader.choice(mut r: Reader) -> Live fails { Problem } {
+priv fn Reader.choice(mut r: Reader) -> Live fails { Mistake } {
     let condition = r.expression(0)?
     let yes = r.block()?
-    if look(r) != .Name("else") { fail problem("A live if needs an else") }
+    if look(r) != .Name("else") { fail mistake("A live if needs an else") }
     r.at = r.at + 1
     let no = if look(r) == .Name("if") {
         r.at = r.at + 1
@@ -228,12 +228,12 @@ priv fn Reader.choice(mut r: Reader) -> Live fails { Problem } {
     operation("if", [condition, yes, no])
 }
 
-priv fn Reader.primary(mut r: Reader) -> Live fails { Problem } {
+priv fn Reader.primary(mut r: Reader) -> Live fails { Mistake } {
     let token = look(r)
     r.at = r.at + 1
     match token {
         .Number(digits) => {
-            if !only_digits(digits) { fail problem("$digits is not a whole number") }
+            if !only_digits(digits) { fail mistake("$digits is not a whole number") }
             fixed(digits)
         }
         .Text(quoted) => {
@@ -256,30 +256,30 @@ priv fn Reader.primary(mut r: Reader) -> Live fails { Problem } {
             let path = name.clone()
             while look(r) == .Sign(".") && r.at + 1 < r.tokens.len() && r.tokens[r.at + 1] is .Name(field) {
                 let called = r.at + 2 < r.tokens.len() && r.tokens[r.at + 2] == .Sign("(")
-                if called && name != "venra" { break }
+                if called && name != "view" { break }
                 path = "$path.$field"
                 r.at = r.at + 2
             }
-            if path == "venra.when" { return operation("when", r.arguments([], 2, path)?) }
-            if path == "venra.finds" { return operation("finds", r.arguments([], 2, path)?) }
-            if look(r) == .Sign("(") { fail problem("$path() runs on the server, so it cannot stand beside a state. Name its value with @let, above @state.") }
+            if path == "view.when" { return operation("when", r.arguments([], 2, path)?) }
+            if path == "view.finds" { return operation("finds", r.arguments([], 2, path)?) }
+            if look(r) == .Sign("(") { fail mistake("$path() runs on the server, so it cannot stand beside a state. Name its value with @let, above @state.") }
             Live { wire: [(false, path)], live: false }
         }
-        _ => fail problem("A live value cannot use ${written(token)}"),
+        _ => fail mistake("A live value cannot use ${written(token)}"),
     }
 }
 
 /// Reads `code`, a value or condition of a view, for both sides.
-priv fn live_value(code: str, states: Vec<str>, prefix: str) -> Live fails { Problem } {
+priv fn live_value(code: str, states: Vec<str>, prefix: str) -> Live fails { Mistake } {
     let r = Reader { tokens: tokens_of(code), at: 0, states: states.clone(), prefix: prefix.clone() }
     let value = r.expression(0)?
-    if look(r) != .End { fail problem("A live value cannot use ${written(look(r))} here") }
+    if look(r) != .End { fail mistake("A live value cannot use ${written(look(r))} here") }
     value
 }
 
 /// Reads the assignments of `on:click="{{ open = !open; count = count + 1 }}"`. Returns them for the browser, and as
 /// Blood for the compiler to check.
-priv fn live_steps(code: str, states: Vec<str>, prefix: str) -> (Live, Vec<str>) fails { Problem } {
+priv fn live_steps(code: str, states: Vec<str>, prefix: str) -> (Live, Vec<str>) fails { Mistake } {
     let steps: Vec<Live> = []
     let checks: Vec<str> = []
     let b: [u8] = code
@@ -296,14 +296,14 @@ priv fn live_steps(code: str, states: Vec<str>, prefix: str) -> (Live, Vec<str>)
         if step.len() == 0 { continue }
         let tokens = tokens_of(step)
         let named = if tokens[0] is .Name(name) && tokens.len() > 2 && tokens[1] == .Sign("=") { name.clone() } else { "" }
-        if named.len() == 0 { fail problem("An event changes states: on:click=\"{{ open = !open }}\"") }
-        if !states.contains(named) { fail problem("$named is not a state here. Declare it with @state above an element around this one.") }
+        if named.len() == 0 { fail mistake("An event changes states: on:click=\"{{ open = !open }}\"") }
+        if !states.contains(named) { fail mistake("$named is not a state here. Declare it with @state above an element around this one.") }
         let at = std.text.find(step, "=") ?? 0
         let value = std.text.trim(part(step, at + 1, step.len()))
         steps.push(operation("${prefix}$named", [live_value(value, states, prefix)?]))
-        checks.push("$named = venra.held($value)")
+        checks.push("$named = view.held($value)")
     }
-    if steps.len() == 0 { fail problem("An event changes states: on:click=\"{{ open = !open }}\"") }
+    if steps.len() == 0 { fail mistake("An event changes states: on:click=\"{{ open = !open }}\"") }
     // As a list of lists.
     let all: Vec<(bool, str)> = [(true, "[")]
     for i in 0..steps.len() {
@@ -315,7 +315,7 @@ priv fn live_steps(code: str, states: Vec<str>, prefix: str) -> (Live, Vec<str>)
 }
 
 /// The declarations of `@state open = false, name: str = note.title`, as name and rest.
-priv fn state_parts(code: str) -> Vec<(str, str)> fails { Problem } {
+priv fn state_parts(code: str) -> Vec<(str, str)> fails { Mistake } {
     let b: [u8] = code
     let out: Vec<(str, str)> = []
     let depth: i64 = 0
@@ -333,16 +333,16 @@ priv fn state_parts(code: str) -> Vec<(str, str)> fails { Problem } {
         let one = part(code, from, std.num.min(i, b.len))
         i = i + 1
         from = i
-        let at = std.text.find(one, "=") ?? { fail problem("Write it as: @state open = false") }
+        let at = std.text.find(one, "=") ?? { fail mistake("Write it as: @state open = false") }
         let head = std.text.trim(part(one, 0, at))
         let value = std.text.trim(part(one, at + 1, one.len()))
         let colon = std.text.find(head, ":") ?? head.len()
         let name = std.text.trim(part(head, 0, colon))
-        if !is_name(name) || value.len() == 0 { fail problem("Write it as: @state open = false") }
+        if !is_name(name) || value.len() == 0 { fail mistake("Write it as: @state open = false") }
         let digits = std.text.strip_prefix(value, "-") ?? value.clone()
         let number = only_digits(digits)
         let kind = if colon < head.len() { part(head, colon, head.len()) } else if number { ": i64" } else { "" }
-        out.push((name, "$kind = venra.held($value)"))
+        out.push((name, "$kind = view.held($value)"))
     }
     out
 }

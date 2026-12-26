@@ -1,4 +1,4 @@
-namespace venra
+namespace view
 
 /// Finished HTML. Views return it, and showing it in another view does not escape it again.
 pub struct Html { priv text: str }
@@ -54,20 +54,14 @@ impl<T: Shown> Shown for Option<T> {
     fn show_in(x: Option<T>, mut out: str) { if x is .Some(v) { Shown.show_in(v, mut out) } }
 }
 
-/// `text` when `condition` holds: `class="row {{ venra.when(done, "done") }}"`.
+/// `text` when `condition` holds: `class="row {{ view.when(done, "done") }}"`.
 pub fn when(condition: bool, text: str) -> Option<str> { if condition { .Some(text.clone()) } else { .None } }
 
 /// Whether `text` contains `wanted`, whatever the case of the letters. Everything contains an empty text.
 pub fn finds(text: str, wanted: str) -> bool { std.text.lower(text).contains(std.text.lower(std.text.trim(wanted))) }
 
-/// What a `@state` can hold, and what a view can send along for `/venra.js` to compare it with.
-pub trait Held { fn known_in(x: Self, mut out: str) }
-impl Held for bool { fn known_in(x: bool, mut out: str) { out.push(if x { "true" } else { "false" }) } }
-impl Held for i64 { fn known_in(x: i64, mut out: str) { out.push("$x") } }
-impl Held for str { fn known_in(x: str, mut out: str) { push_escaped(mut out, quoted(x)) } }
-
 /// The first value of a `@state`. The code `venra views` writes uses it.
-pub fn held<T: Held + std.Clone>(x: T) -> T { x.clone() }
+pub fn held<T: std.Json + std.Clone>(x: T) -> T { x.clone() }
 
 /// Never true. What a view does in the browser stands behind it, so that the compiler checks it.
 pub fn never() -> bool { false }
@@ -117,7 +111,7 @@ pub fn Markup.raw(mut m: Markup, text: str) { m.out.push(text) }
 pub fn Markup.put<T: Shown>(mut m: Markup, x: T) { Shown.show_in(x, mut m.out) }
 
 /// Adds a value as JSON for `/venra.js`, inside an attribute.
-pub fn Markup.known<T: Held>(mut m: Markup, x: T) { Held.known_in(x, mut m.out) }
+pub fn Markup.known<T: std.Json>(mut m: Markup, x: T) { push_escaped(mut m.out, std.json.encode(x)) }
 
 /// Adds the value of a field that follows a state.
 pub fn Markup.filled<T: Typed>(mut m: Markup, x: T) {
@@ -135,7 +129,7 @@ pub fn Markup.part<T: std.Show>(mut m: Markup, x: T) {
     let bytes: [u8] = text
     let digits: [u8] = "0123456789ABCDEF"
     for b in bytes {
-        if is_alnum(b) || b == 45 || b == 46 || b == 95 || b == 126 { m.out.push_byte(b) } else {
+        if std.text.is_ascii_alnum(b) || b == 45 || b == 46 || b == 95 || b == 126 { m.out.push_byte(b) } else {
             m.out.push("%")
             m.out.push_byte(digits[(b >> 4).to_u64()])
             m.out.push_byte(digits[(b & 15).to_u64()])
@@ -178,6 +172,12 @@ pub fn Markup.html(move m: Markup) -> Html {
     Html { text: move out }
 }
 
+priv fn has_control(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes { if b <= 31 || b == 127 { return true } }
+    false
+}
+
 /// Whether a browser can follow `url` without running a script.
 priv fn safe_url(url: str) -> bool {
     if has_control(url) || url.starts_with(" ") { return false }
@@ -191,52 +191,4 @@ priv fn safe_url(url: str) -> bool {
         }
     }
     true
-}
-
-/// `path` when it leads somewhere in this application, otherwise `/`. For addresses that come from a query.
-pub fn local_path(path: str) -> str {
-    if path.starts_with("/") && !path.starts_with("//") && !path.contains("\\") && !has_control(path) { path.clone() } else { "/" }
-}
-
-/// The signed-in account and what it may do, for views.
-pub struct Viewer { pub id: str, pub name: str, pub email: str, pub avatar: Option<str>, pub admin: bool, priv permissions: Vec<str> }
-
-/// Whether the account holds the permission `slug`. Administrators hold them all.
-pub fn Viewer.may(v: Viewer, slug: str) -> bool { v.admin || v.permissions.contains(slug) }
-
-/// Every permission the account holds.
-pub fn Viewer.permissions(v: Viewer) -> Vec<str> { v.permissions.clone() }
-
-/// The signed-in account with its permissions. Refuses with 401 when nobody is signed in.
-pub fn Ctx.viewer(c: Ctx) -> Viewer needs { sql.Db } fails { Refusal, sql.Error } {
-    let me = c.me()?
-    Viewer { admin: is_admin(me.id)?, permissions: permissions_of(me.id)?, id: me.id, name: me.name, email: me.email, avatar: me.avatar }
-}
-
-/// Answers with a page.
-pub fn page(html: Html) -> Answer { page_with(200, html) }
-
-/// As `page`, with a status such as 404.
-pub fn page_with(status: u16, html: Html) -> Answer { Answer { status, payload: .Page { html: html.clone() } } }
-
-/// Sends the browser to another page.
-pub fn Ctx.go_to(mut c: Ctx, path: str) -> Answer {
-    c.header("Location", path)
-    Answer { status: 303, payload: .Plain { text: "" } }
-}
-
-/// Where visitors who are not signed in are sent, when a feature declares it.
-priv const SIGN_IN_PATH: str = "/sign-in"
-
-/// The page shown for a refusal when the application has none of its own.
-priv fn plain_problem(status: u16, message: str) -> Html {
-    let m = Markup.new()
-    m.raw("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
-    m.put(message)
-    m.raw("</title>\n<style>:root { color-scheme: light dark } body { margin: 15vh auto; width: min(100% - 2.5rem, 30rem); font: 1rem/1.5 system-ui, sans-serif }</style>\n<h1>")
-    m.put(message)
-    m.raw("</h1>\n<p>Error ")
-    m.put(status.to_u64())
-    m.raw(". <a href=\"/\">Go to the start page</a></p>\n</html>\n")
-    (move m).html()
 }

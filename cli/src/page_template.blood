@@ -34,7 +34,7 @@ pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
             _ => sign_in_page(mut c),
         }
     }
-    fn problem(status: u16, message: str) -> Option<venra.Html> { .Some(problem(status.to_u64(), message)) }
+    fn problem(status: u16, message: str) -> Option<view.Html> { .Some(problem(status.to_u64(), message)) }
     ..
 }
 "##
@@ -111,7 +111,7 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 @end
 "##
 
-priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, body: venra.Html)
+priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, body: view.Html)
 @wrap page(title)
 <header>
   <nav aria-label="Main">
@@ -127,7 +127,7 @@ priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, b
 @end
 @end
 
-@pub view bare(title: str, body: venra.Html)
+@pub view bare(title: str, body: view.Html)
 @wrap page(title)
 <main class="narrow">
 {{ body }}
@@ -135,7 +135,7 @@ priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, b
 @end
 @end
 
-@view page(title: str, body: venra.Html)
+@view page(title: str, body: view.Html)
 <!doctype html>
 <html lang="en">
 <head>

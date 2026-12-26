@@ -13,6 +13,8 @@ finish() {
 trap finish EXIT
 # A hook's git variables would point the fetch below at the wrong repository.
 while read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
+# The framework finds its own view package in the same local repository.
+export BLOOD_PKG_ALLOW_LOCAL=1
 commit="$(git -C "$root" rev-parse HEAD)"
 
 cd "$root"
