@@ -30,6 +30,10 @@ pub struct Config {
     pub web_dir: str = "web",
     /// Folder for uploaded files.
     pub storage_dir: str = "storage",
+    /// The mail server, such as `smtps://user:password@smtp.example.com:465`. Empty sends nothing.
+    pub mail_url: str = "",
+    /// Who messages come from, such as `Shop <hello@example.com>`.
+    pub mail_from: str = "",
     /// Tasks that run password hashing and other heavy routes.
     pub workers: u64 = 4,
 }
@@ -189,8 +193,11 @@ pub fn Config.load() -> (Config, Vars) needs { std.sys.Env, std.sys.Fs, std.sys.
         backup_dir: v.get("DB_BACKUP_DIR") ?? base.backup_dir.clone(),
         web_dir: v.get("WEB_DIR") ?? base.web_dir.clone(),
         storage_dir: v.get("STORAGE_DIR") ?? base.storage_dir.clone(),
+        mail_url: trimmed(v.get("MAIL_URL") ?? ""),
+        mail_from: trimmed(v.get("MAIL_FROM") ?? ""),
         workers: number(mut v, "WORKERS", 4, 1, 256).to_u64(),
     }
+    if mail_problem(config.mail_url, config.mail_from) is .Some(what) { v.problems.push(what) }
     if v.problems.len() > 0 {
         let what: str = "Environment validation failed:"
         for p in v.problems { what.push("\n  - $p") }

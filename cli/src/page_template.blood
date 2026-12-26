@@ -9,8 +9,10 @@ priv fn declare(mut app: venra.App) {
 }
 
 /// Shows the step of signing in that comes next. Pages send visitors here when they have to sign in.
-priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
+priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime } {
     let next = venra.local_path(c.ask("next") ?? "/")
+    // A link from a message works for whoever opens it.
+    if c.ask("step") == .Some("reset") { return venra.page(reset(c.ask("token") ?? "")) }
     if c.actor is .Some(me) {
         if me.must_change_password { return venra.page(new_password(next)) }
         return c.go_to(next)
@@ -18,11 +20,12 @@ priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
     venra.page(match c.ask("step") ?? "" {
         "code" => code(next),
         "recovery" => recovery(next),
-        _ => sign_in(next),
+        "forgot" => forgot(),
+        _ => sign_in(next, venra.can_send_mail()),
     })
 }
 
-pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
+pub layer Pages: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
     fn declare(mut app: venra.App) {
         venra.Feature.declare(mut app)
         declare(mut app)
@@ -54,15 +57,48 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 @end
 @end
 
-@view sign_in(next: str)
+@view sign_in(next: str, mail: bool)
 @wrap app.layout.bare("Sign in")
 <h1>{{title}}</h1>
 <form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
   <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <button>Sign in</button>
+  <p data-notice role="status"></p>
   <p data-error role="alert"></p>
 </form>
+@if mail
+<p><a href="/sign-in?step=forgot">Forgot your password?</a></p>
+@end
+@end
+@end
+
+@view forgot()
+@wrap app.layout.bare("Forgot your password")
+<h1>Forgot your password?</h1>
+<p>Enter the email you sign in with. You get a link that works for an hour.</p>
+<p data-notice role="status"></p>
+<form action="/api/auth/forgot-password" method="post" data-then="/sign-in">
+  <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+  <button>Send link</button>
+  <p data-error role="alert"></p>
+</form>
+<p><a href="/sign-in">Back to signing in</a></p>
+@end
+@end
+
+@view reset(token: str)
+@wrap app.layout.bare("Choose a new password")
+<h1>Choose a new password</h1>
+<p>Saving it signs you out on every device.</p>
+<p data-notice role="status"></p>
+<form action="/api/auth/reset-password" method="post" data-then="/sign-in">
+  <input type="hidden" name="token" value="{{ token }}">
+  <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required autofocus></label>
+  <button>Save password</button>
+  <p data-error role="alert"></p>
+</form>
+<p><a href="/sign-in?step=forgot">Ask for a new link</a></p>
 @end
 @end
 

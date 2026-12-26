@@ -69,10 +69,17 @@ A route without an access rule does not compile. A rule that names an undeclared
 | `app.topic` | A live update signal, sent with `venra.publish` |
 | `app.activity` | An action for the activity log, sent with `c.report` |
 | `app.task` | Upkeep on an interval, run by `maintain` |
+| `app.job` | Work after the answer, put in line with `venra.enqueue` and done by `work` |
 
 `RouteOptions { sensitive, heavy, max_body }` adds the strict rate limit, a worker task or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
 
 Before a route runs, the framework has applied rate limits, CSRF, the session, the temporary password rule and the body limit.
+
+### Jobs and mail
+
+`venra.enqueue("reports/build", data)` puts a declared job in line in the database, so it survives a restart. One that fails is tried again after 1, 5, 25 and 125 minutes; after the fifth time it stays with its error, and `doctor` tells.
+
+`venra.send_mail(venra.Mail { to, subject, text })` puts a message in line. It is sent with `curl` to the server in `MAIL_URL`; without one, it goes to the log during development. With `html`, a view can be a message too. People who forgot their password get a link by mail, on the pages every new application has.
 
 ## Views
 

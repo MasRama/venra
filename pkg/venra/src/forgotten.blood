@@ -1,0 +1,64 @@
+namespace venra
+
+priv const RESET_MS: i64 = 3_600_000
+
+priv fn token_hash(token: str) -> str { std.enc.hex_32(std.crypto.sha256(token)) }
+
+/// Sends a link to choose a new password. The answer never tells whether the account exists.
+priv fn forgot_password(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let form = c.input()
+    let email = form.text("email", email_rule())
+    form.check()?
+    let answer = done_plain("If an account uses this address, a link to choose a new password is on its way.")
+    let .Some(user) = user_by_email(email)? else { return answer }
+    // Nobody can fill someone else's mailbox.
+    if !Runtime.admit("forgot-password", user.id, 3, RESET_MS).allowed { return answer }
+    let token = std.enc.hex_str(Runtime.random(32)?)
+    let now = Runtime.now()
+    let _ = sql"INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (${token_hash(token)}, ${user.id}, ${now + RESET_MS})".exec()?
+    let site = Runtime.config().app_url
+    send_mail(Mail {
+        to: user.email.clone(),
+        subject: "Choose a new password",
+        text: """
+Hello ${user.name},
+
+Someone asked for a new password for your account at $site.
+Open this link within an hour to choose one:
+
+$site/sign-in?step=reset&token=$token
+
+If it was not you, ignore this message. Your password stays as it is.
+""",
+    })?
+    Runtime.log(30, "Auth: password_reset_requested", "{\"userId\":${quoted(user.id)}}")
+    answer
+}
+
+/// Sets the password of the account a link was sent to, and signs it out everywhere.
+priv fn choose_password(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let form = c.input()
+    let token = form.text("token", TextRule { max: 200 })
+    let password = form.text("new_password", new_password_rule())
+    form.check()?
+    let now = Runtime.now()
+    let found = sql"SELECT user_id FROM password_resets WHERE token_hash = ${token_hash(token)} AND expires_at > $now".scalar_opt<str>()?
+    let used = refusal(400, "INVALID_LINK", "This link has expired or was used already. Ask for a new one.")
+    let .Some(id) = found else { fail used }
+    let hash = hash_password(password)?
+    let changed = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        // Two requests with the same link: only the first one finds it.
+        let n = tx.exec(sql"DELETE FROM password_resets WHERE token_hash = ${token_hash(token)}")?
+        if n > 0 {
+            let _ = tx.exec(sql"DELETE FROM password_resets WHERE user_id = $id")?
+            let _ = tx.exec(sql"UPDATE users SET password = $hash, must_change_password = 0, updated_at = $now WHERE id = $id")?
+            let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $id")?
+        }
+        n
+    })?
+    if changed == 0 { fail used }
+    sessions_changed([id.clone()])?
+    if user_by_id(id)? is .Some(user) { report_as(mut c, user.id, user.name, "auth.password-reset", "{}") }
+    Runtime.log(30, "Auth: password_reset", "{\"userId\":${quoted(id)}}")
+    done_plain("Password saved. Sign in with it.")
+}

@@ -1,0 +1,116 @@
+namespace venra
+
+test "a message is written as mail servers read it" {
+    let at = std.time.Timestamp { ns: 1_801_387_800_000_000_000 }
+    let mail = Mail { to: "ayu@example.com", subject: "Halo", text: "Apa kabar?" }
+    let text = mail_message(mail, "Shop <hello@example.com>", "1a", at)
+    assert text == "From: Shop <hello@example.com>\r\nTo: ayu@example.com\r\nSubject: Halo\r\nDate: Sun, 31 Jan 2027 09:30:00 +0000\r\nMessage-ID: <1a@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\nQXBhIGthYmFyPw==\r\n"
+    mail.html = .Some("<p>Hi</p>")
+    assert mail_message(mail, "hello@example.com", "1a", at).contains("multipart/alternative; boundary=\"1a\"")
+    let long = mail_header(std.text.repeat("é€", 40))
+    for line in long.split("\r\n") { assert line.len() <= 76 && std.text.trim(line).starts_with("=?utf-8?B?") }
+    for line in mail_body(std.text.repeat("x", 500)).split("\r\n") { assert line.len() <= 76 }
+}
+
+test "mail settings" {
+    assert mail_problem("", "") is .None
+    assert mail_problem("smtps://a:b@host:465", "Shop <hello@example.com>") is .None
+    assert mail_problem("smtps://a:b@host:465", "Shop") is .Some(_)
+    assert mail_problem("https://host", "hello@example.com") is .Some(_)
+    assert mail_problem("smtp://a:\"b@host", "hello@example.com") is .Some(_)
+    assert on_this_machine("smtp://localhost:1025") && on_this_machine("smtp://a:b@127.0.0.1")
+    assert !on_this_machine("smtp://localhost.example.com:25") && !on_this_machine("smtp://localhost:25@example.com")
+    assert curl_settings("smtp://mail.example.com:587", "a@example.com", "b@example.com", "f").contains("ssl-reqd")
+}
+
+/// Does its job when told to, and fails otherwise.
+priv layer Errands: Feature needs { Feature, sql.Db } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("errands")
+        app.job("run")
+    }
+    fn work(feature: str, job: str, data: str) fails { Trouble, sql.Error } {
+        if feature != "errands" { return Feature.work(feature, job, data)? }
+        if data != "fine" { fail trouble("Not $data") }
+    }
+    ..
+}
+
+test "jobs are done once, and tried again when they fail" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Errands,
+    } {
+        try_out()?
+        enqueue("errands/run", "fine")?
+        enqueue("errands/run", "later", 60_000)?
+        assert run_jobs()? == 1
+        enqueue("errands/run", "broken")?
+        assert run_jobs()? == 1
+        // It waits a minute before the next try.
+        assert run_jobs()? == 0
+        for _ in 0u64..4u64 {
+            let _ = sql"UPDATE _venra_jobs SET run_at = 0 WHERE data = 'broken'".exec()?
+            assert run_jobs()? == 1
+        }
+        let _ = sql"UPDATE _venra_jobs SET run_at = 0 WHERE data = 'broken'".exec()?
+        assert run_jobs()? == 0 && jobs_given_up()? == 1
+        assert sql"SELECT error FROM _venra_jobs WHERE data = 'broken'".scalar<str>()? == "Not broken"
+        let unknown = false
+        try { enqueue("errands/walk", "")? } catch {
+            Trouble { .. } => { unknown = true }
+            _ => {}
+        }
+        assert unknown
+    }
+}
+
+priv fn ask_body(email: str) -> str { "{\"email\":\"$email\"}" }
+
+priv fn choose_body(link: str, password: str) -> str { "{\"token\":\"$link\",\"new_password\":\"$password\"}" }
+
+priv fn sign_in_body(password: str) -> str { "{\"email\":\"ayu@example.com\",\"password\":\"$password\"}" }
+
+test "a forgotten password is chosen anew, once, through a link" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(Config { mode: .Test, sensitive_max: 100 }, Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+    } {
+        try_out()?
+        let .Some(_) = create_account("Ayu", "ayu@example.com", hash_password("forgotten1")?, .None)? else { fail trouble("No account") }
+        let known = visitor().send(.Post, "/api/auth/forgot-password", ask_body("ayu@example.com"))?
+        let unknown = visitor().send(.Post, "/api/auth/forgot-password", ask_body("nobody@example.com"))?
+        assert known.status == 200 && unknown.status == 200 && known.body_text()? == unknown.body_text()?
+        let mail = waiting_mail()?
+        assert mail.len() == 1 && mail[0].to == "ayu@example.com"
+        let at = std.text.find(mail[0].text, "token=") ?? 0
+        let token = mail[0].text[at + 6..at + 70]
+        assert sql"SELECT count(*) FROM password_resets WHERE token_hash = $token".scalar<i64>()? == 0
+
+        assert visitor().send(.Post, "/api/auth/reset-password", choose_body("wrong", "remembered1"))?.status == 400
+        assert visitor().send(.Post, "/api/auth/reset-password", choose_body(token, "short"))?.status == 422
+        assert visitor().send(.Post, "/api/auth/reset-password", choose_body(token, "remembered1"))?.status == 200
+        assert visitor().send(.Post, "/api/auth/reset-password", choose_body(token, "remembered2"))?.status == 400
+        assert visitor().send(.Post, "/api/auth/login", sign_in_body("forgotten1"))?.status == 401
+        assert visitor().send(.Post, "/api/auth/login", sign_in_body("remembered1"))?.status == 200
+
+        // An old link is worth nothing, and nobody's mailbox is flooded.
+        for _ in 0u64..4u64 { let _ = visitor().send(.Post, "/api/auth/forgot-password", ask_body("ayu@example.com"))? }
+        let all = waiting_mail()?
+        assert all.len() == 3
+        let _ = sql"UPDATE password_resets SET expires_at = 1".exec()?
+        let last = all[2].text.clone()
+        let from = std.text.find(last, "token=") ?? 0
+        assert visitor().send(.Post, "/api/auth/reset-password", choose_body(last[from + 6..from + 70], "remembered3"))?.status == 400
+    }
+}

@@ -94,6 +94,11 @@ DB_FILE=database/dev.sqlite3
 # VENRA_ADMIN_EMAIL=admin@example.com
 # VENRA_ADMIN_PASSWORD=choose-a-password
 
+# The mail server, for forgotten passwords and venra.send_mail. Without it, mail goes to the log
+# during development and is off in production. Mail is sent with curl.
+# MAIL_URL=smtps://user:password@smtp.example.com:465
+# MAIL_FROM={{title}} <hello@example.com>
+
 # trace, debug, info, warn, error or fatal
 LOG_LEVEL=debug
 
@@ -201,6 +206,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 - Turn a visitor down with `fail venra.missing(..)`, `venra.forbidden()`, `venra.invalid(field, [..])` or `venra.refusal(status, code, message)`. `venra.trouble(..)` is for faults of the application; visitors see a plain 500.
 - Values in SQL go in as `sql".. WHERE id = $id"`, which binds them. Never build SQL from text.
 - After a change that others can see: `venra.publish("<feature>.changed")?`, and `data-live="<feature>.changed"` with an `id` on the part of the page that shows it.
+- Work that may be slow or fail, such as calling another service, goes in a job: `app.job("<name>")`, `venra.enqueue("<feature>/<name>", data)?` and `fn work` in the feature's layer. Mail goes with `venra.send_mail(venra.Mail { .. })?`.
 - Behaviour in the browser goes in the view with `@state`, not in a script. The security policy blocks inline scripts.
 - A test prepares the application with `venra.try_out()?` and sends requests as `venra.visitor()` or `venra.account_with("Name", ["<permission>"])?`.
 

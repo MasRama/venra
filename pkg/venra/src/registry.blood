@@ -97,6 +97,7 @@ pub struct App {
     pub activities: Vec<ActivityType> = [],
     pub topics: Vec<Topic> = [],
     pub tasks: Vec<Task> = [],
+    pub jobs: Vec<JobType> = [],
     pub migrations: Vec<Migration> = [],
     pub problems: Vec<str> = [],
 }
@@ -193,6 +194,12 @@ pub fn App.topic(mut a: App, name: str, move access: Option<Access>, affected: b
 pub fn App.task(mut a: App, name: str, every_ms: i64) {
     if every_ms <= 0 { a.problems.push("Task \"${a.feature}/$name\" needs a positive interval.") }
     a.tasks.push(Task { feature: a.feature.clone(), name: name.clone(), every_ms })
+}
+
+/// Declares a job for `venra.enqueue("<feature>/<name>", ..)`; the feature's `work` does it.
+pub fn App.job(mut a: App, name: str) {
+    for j in a.jobs { if j.feature == a.feature && j.name == name { a.problems.push("Job \"${a.feature}/$name\" is declared twice.") } }
+    a.jobs.push(JobType { feature: a.feature.clone(), name: name.clone() })
 }
 
 /// Adds a database change. `name` is the file name, such as `202701050001_create_notes.sql`.

@@ -207,7 +207,7 @@ priv fn revoke_session(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { R
     done("Session signed out", "{\"revoked\":1}")
 }
 
-priv fn declare_auth(mut app: App, registration: Registration) {
+priv fn declare_auth(mut app: App, registration: Registration) needs { Runtime } {
     let guess = RouteOptions { sensitive: true, heavy: true }
     let sensitive = RouteOptions { sensitive: true }
     app.begin("auth")
@@ -218,6 +218,10 @@ priv fn declare_auth(mut app: App, registration: Registration) {
         app.problems.push("Registration cannot grant \"$slug\": every visitor would become an administrator.")
     }
     app.post("/api/auth/login", "login", .Public, guess)
+    if can_send_mail() {
+        app.post("/api/auth/forgot-password", "forgot-password", .Public, sensitive)
+        app.post("/api/auth/reset-password", "reset-password", .Public, guess)
+    }
     app.post("/api/auth/logout", "logout", .Public, sensitive)
     app.post("/api/auth/change-password", "change-password", .SignedIn, guess)
     app.get("/api/auth/me", "me", .SignedIn)
@@ -238,6 +242,7 @@ priv fn declare_auth(mut app: App, registration: Registration) {
     app.activity("auth.login", "Signed in", .Access)
     app.activity("auth.logout", "Signed out", .Access)
     app.activity("auth.password-changed", "Password changed", .Access)
+    app.activity("auth.password-reset", "Password chosen through a link", .Access)
     app.activity("auth.session-revoked", "Session signed out", .Access)
     app.activity("auth.sessions-revoked", "Other sessions signed out", .Access)
     app.activity("auth.two-factor-enabled", "Two-factor turned on", .Access)
@@ -252,6 +257,8 @@ priv fn answer_auth(mut c: Ctx, registration: Registration) -> Answer needs { Ru
         "login" => login(mut c)?,
         "logout" => logout(mut c)?,
         "change-password" => change_password(mut c)?,
+        "forgot-password" => forgot_password(mut c)?,
+        "reset-password" => choose_password(mut c)?,
         "me" => current_user(mut c)?,
         "sessions" => list_sessions(mut c)?,
         "revoke-others" => revoke_others(mut c)?,
@@ -285,7 +292,7 @@ pub layer Auth(registration: Registration): Feature needs { Feature, Runtime, sq
     fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error } {
         if feature != "auth" { return Feature.maintain(feature, task)? }
         let now = Runtime.now()
-        let n = sql"DELETE FROM sessions WHERE expires_at <= $now".exec()? + sql"DELETE FROM two_factor_challenges WHERE expires_at <= $now".exec()?
+        let n = sql"DELETE FROM sessions WHERE expires_at <= $now".exec()? + sql"DELETE FROM two_factor_challenges WHERE expires_at <= $now".exec()? + sql"DELETE FROM password_resets WHERE expires_at <= $now".exec()?
         if n > 0 { .Some("{\"removed\":$n}") } else { .None }
     }
     ..

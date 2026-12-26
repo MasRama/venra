@@ -163,6 +163,8 @@ pub service Feature {
     fn problem(status: u16, message: str) -> Option<view.Html>;
     /// Runs a declared task. Returns facts for the log as a JSON object, or nothing when idle.
     fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error };
+    /// Does a declared job with the data it was put in line with. One that fails is tried again later.
+    fn work(feature: str, job: str, data: str) fails { Trouble, sql.Error };
 }
 
 /// The bottom of the stack.
@@ -176,4 +178,5 @@ pub layer Feature.Base: Feature {
     fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error } {
         fail trouble("No feature runs the task $feature/$task")
     }
+    fn work(feature: str, job: str, _data: str) fails { Trouble, sql.Error } { fail trouble("No feature does the job $feature/$job") }
 }
