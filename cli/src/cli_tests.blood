@@ -35,3 +35,11 @@ test "migration numbers keep their length and order" {
     assert whole.len() == 17 && later.len() == 17
     assert whole < later
 }
+
+test "a migration number is used once" {
+    let at = std.time.Timestamp { ns: 1_801_387_800_000_000_000 }
+    let first = free_stamp(at, "")
+    let second = free_stamp(at, "app.migration(\"${first}_create_notes.sql\"")
+    let third = free_stamp(at, "\"${first}_create_notes.sql\" \"${second}_create_stock_items.sql\"")
+    assert first == stamp(at) && first < second && second < third
+}

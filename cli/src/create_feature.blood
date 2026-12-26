@@ -27,6 +27,28 @@ pub fn stamp(at: std.time.Timestamp) -> str {
     out
 }
 
+/// The first number from `at` on that no migration in `sources` has: features made in the same millisecond must not share one.
+pub fn free_stamp(at: std.time.Timestamp, sources: str) -> str {
+    let ns = at.ns
+    let number = stamp(at)
+    while std.text.contains(sources, "\"${number}_") {
+        ns += 1_000_000
+        number = stamp(std.time.Timestamp { ns })
+    }
+    number
+}
+
+/// The text of every Blood file in `src`.
+priv fn sources() -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let out: str = ""
+    for entry in std.sys.Fs.list("src")? {
+        if !entry.name.ends_with(".blood") { continue }
+        let path = "src/${entry.name}"
+        out.push(std.sys.Fs.read_text(path) ?? { fail problem("Cannot read $path.") })
+    }
+    out
+}
+
 /// Adds a feature to the application in the current folder. Nothing that exists is overwritten.
 pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     check_feature_name(name)?
@@ -38,7 +60,7 @@ pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sy
     }
     let main = std.sys.Fs.read_text(MAIN) ?? { fail problem("Cannot read $MAIN.") }
     let layer = "app.${snake(name)}.${pascal(name)}"
-    let time = stamp(std.sys.Clock.wall())
+    let time = free_stamp(std.sys.Clock.wall(), sources()?)
     for f in [(file.clone(), FEATURE), (tests.clone(), FEATURE_TESTS)] {
         let text = std.text.replace(std.text.replace(f.1, "{{name}}", name), "{{title}}", title(name))
         text = std.text.replace(std.text.replace(text, "{{snake}}", snake(name)), "{{pascal}}", pascal(name))
