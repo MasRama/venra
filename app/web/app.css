@@ -465,3 +465,7 @@ input[type="file"]:focus-visible + .photo .button { outline: 2px solid var(--acc
 .missing .primary { margin-top: 32px; }
 
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after { transition-duration: 0.01ms !important; } }
+
+/* The next page fades in instead of flashing. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+::view-transition-group(root) { animation-duration: 0.12s; }

@@ -5,11 +5,11 @@
 <a href="/users/new" class="primary add">New user</a>
 @end
 @end
-<form class="search" action="/users" role="search" aria-label="Find users">
+<form class="search" id="find" action="/users" role="search" aria-label="Find users" data-into="list find">
   <label class="search-text">
     <span class="sr-only">Search by name or email</span>
     <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13.5 13.5 3.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-    <input name="search" type="search" value="{{ search }}" placeholder="Search by name or email">
+    <input name="search" type="search" value="{{ search }}" placeholder="Search by name or email" autocomplete="off" data-autosubmit>
   </label>
   <label class="search-limit">
     Per page
@@ -48,7 +48,7 @@
 @view row(me: venra.Viewer, entry: Entry)
 @let user = entry.account
 @let may = reach(me, user.id, entry.roles.any({ r => r.slug == venra.ADMIN_ROLE }))
-<tr>
+<tr id="user-{{ user.id }}">
   <td>
     <div class="who">
       {{ badge(user) }}

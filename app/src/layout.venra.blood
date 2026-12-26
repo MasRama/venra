@@ -158,12 +158,14 @@ pub fn missing_page(status: u64, message: str) -> venra.Html { // src/layout.ven
     (move venra_out).html()
 }
 
-pub fn pager(path: str, query: str, number: i64, last: i64) -> venra.Html { // src/layout.venra:156
+pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> venra.Html { // src/layout.venra:156
     let venra_out = venra.Markup.new()
     venra_out.raw("<nav class=\"pager\" aria-label=\"Pages\">\n")
     if number > 1 { // src/layout.venra:158
         venra_out.raw("  <a class=\"button small\" href=\"")
         venra_out.link("$path?page=${number - 1}$query") // src/layout.venra:159
+        venra_out.raw("\" data-into=\"")
+        venra_out.put(list) // src/layout.venra:159
         venra_out.raw("\">← Previous</a>\n")
     } else {
         venra_out.raw("  <span class=\"button small\" aria-disabled=\"true\">← Previous</span>\n")
@@ -176,6 +178,8 @@ pub fn pager(path: str, query: str, number: i64, last: i64) -> venra.Html { // s
     if number < last { // src/layout.venra:164
         venra_out.raw("  <a class=\"button small\" href=\"")
         venra_out.link("$path?page=${number + 1}$query") // src/layout.venra:165
+        venra_out.raw("\" data-into=\"")
+        venra_out.put(list) // src/layout.venra:165
         venra_out.raw("\">Next →</a>\n")
     } else {
         venra_out.raw("  <span class=\"button small\" aria-disabled=\"true\">Next →</span>\n")

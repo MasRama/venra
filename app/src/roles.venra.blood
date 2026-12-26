@@ -29,7 +29,9 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/roles.venra:2
     let venra_out = venra.Markup.new()
     let role = entry.role // src/roles.venra:28
     let protected = role.slug == venra.ADMIN_ROLE // src/roles.venra:29
-    venra_out.raw("<tr>\n  <td>\n    <div class=\"who top\">\n      <span class=\"badge ")
+    venra_out.raw("<tr id=\"role-")
+    venra_out.put(role.id) // src/roles.venra:30
+    venra_out.raw("\">\n  <td>\n    <div class=\"who top\">\n      <span class=\"badge ")
     venra_out.put(venra.when(protected, "admin")) // src/roles.venra:33
     venra_out.raw("\" aria-hidden=\"true\">")
     venra_out.put(app.words.short(role.name)) // src/roles.venra:33

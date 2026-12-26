@@ -11,7 +11,7 @@ priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [
             venra_out2.put(app.words.count(total, "event", "events")) // src/activity.venra:4
             venra_out2.raw("</span>\n")
         }
-        venra_out1.raw("<form class=\"filters\" action=\"/activity\" aria-label=\"Filter activity\">\n  <label>\n    Action\n    <input name=\"action\" list=\"actions\" value=\"")
+        venra_out1.raw("<form class=\"filters\" id=\"filters\" action=\"/activity\" aria-label=\"Filter activity\" data-into=\"feed filters\">\n  <label>\n    Action\n    <input name=\"action\" list=\"actions\" value=\"")
         venra_out1.put(wanted.action) // src/activity.venra:9
         venra_out1.raw("\" maxlength=\"120\" placeholder=\"Any action\" autocomplete=\"off\">\n  </label>\n  <label>\n    Actor ID\n    <input name=\"actorId\" value=\"")
         venra_out1.put(wanted.actor) // src/activity.venra:13
@@ -21,7 +21,7 @@ priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [
         venra_out1.put(wanted.until) // src/activity.venra:16
         venra_out1.raw("\"></label>\n  <div>\n")
         if is_filtered(wanted) { // src/activity.venra:18
-            venra_out1.raw("    <a class=\"plain\" href=\"/activity\">Clear</a>\n")
+            venra_out1.raw("    <a class=\"plain\" href=\"/activity\" data-into=\"feed filters\">Clear</a>\n")
         }
         venra_out1.raw("    <button class=\"search-submit\">Filter</button>\n  </div>\n  <datalist id=\"actions\">\n")
         for a in known { // src/activity.venra:24
@@ -82,7 +82,7 @@ priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [
             venra_out1.raw("  </div>\n")
         }
         venra_out1.raw("  ")
-        venra_out1.put(app.layout.pager("/activity", query, number, last)) // src/activity.venra:66
+        venra_out1.put(app.layout.pager("/activity", query, number, last, "feed")) // src/activity.venra:66
         venra_out1.raw("\n</section>\n")
     }
     venra_out.put(app.layout.shell("Activity", "/activity", "Sign-ins and admin changes in this app. Sensitive request data is never stored here.", me, (move venra_out1).html(), actions: (move venra_out2).html())) // src/activity.venra:2

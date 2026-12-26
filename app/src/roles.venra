@@ -27,7 +27,7 @@
 @view row(me: venra.Viewer, entry: Entry)
 @let role = entry.role
 @let protected = role.slug == venra.ADMIN_ROLE
-<tr>
+<tr id="role-{{ role.id }}">
   <td>
     <div class="who top">
       <span class="badge {{ venra.when(protected, "admin") }}" aria-hidden="true">{{ app.words.short(role.name) }}</span>

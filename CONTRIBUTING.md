@@ -4,14 +4,14 @@ Open an issue first for new commands, changes to the framework's public API and 
 
 ## Setup
 
-You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.23, Clang 16 or newer and lld.
+You need Linux, [Blood](https://github.com/anomalyco/blood) 0.0.23, Clang 16 or newer and lld. The tests also need Node 22 and Chrome.
 
 ```sh
 git config core.hooksPath .githooks
 scripts/verify
 ```
 
-`scripts/verify` checks the code, runs the tests, then makes and starts a new application with the `venra` command on your latest commit. The hook runs it before each push.
+`scripts/verify` checks the code, runs the tests, uses the example application in headless Chrome (`tests/browser.sh`), then makes and starts a new application with the `venra` command on your latest commit. The hook runs it before each push.
 
 `tests/parity.sh <folder>` compares the example application with [Nara](https://github.com/MasRama/nara), which must be installed and built in that folder (`npm ci && npm run build`). CI runs this on every pull request.
 

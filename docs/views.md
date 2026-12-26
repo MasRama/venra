@@ -144,7 +144,7 @@ The layout loads `/venra.js`, a small script that is part of the framework. It s
 | `data-error` | Shows everything else that is wrong |
 | `data-notice` | Shows the message of a successful answer. Outside a form it serves the whole page, also after `data-then` |
 | `data-match="password"` on an input | Must equal the field `password`. It is not sent |
-| `data-autosubmit` on an input | Sends the form as soon as the value changes |
+| `data-autosubmit` on an input | Sends the form as soon as the value changes. With [`data-into`](#without-a-page-load) also while typing |
 | `data-reveal="codes"` | Hides the form afterwards and shows the element with the id `codes`, filled with the answer |
 | `data-editing="/api/notes/7/editing"` | Tells that address with `PUT` that someone has the form open, and with `DELETE` when they leave. See `venra.start_editing` |
 | `data-number` on an input | Sends a number. `type="number"` does so already |
@@ -167,11 +167,13 @@ A checkbox without a `value` sends `true` or `false`. A form with `enctype="mult
 <section id="notes" data-live="notes.changed">
 ```
 
-When the application calls `venra.publish("notes.changed")`, every open page fetches itself again and replaces this part. It needs an `id` and one or more topics, separated by spaces. A part in which someone is typing waits until they leave the field.
+When the application calls `venra.publish("notes.changed")`, every open page fetches itself again and brings this part up to date. It needs an `id` and one or more topics, separated by spaces.
+
+Only what differs is touched. The rest keeps its focus, scroll position and animations, and a field someone is typing in keeps its text. Give repeated elements an `id`, such as `<li id="note-{{ note.id }}">`, so that each one is recognised when others come and go. `data-key` does the same for an element that should not have an `id`.
 
 Only the page someone looks at is connected. A page in another tab, or one opened again with the back button, catches up when it is shown.
 
-A form with an `id` and `data-live` is merged instead of replaced, so nobody loses what they typed:
+A form with an `id` and `data-live` is merged with what others save:
 
 ```html
 <form id="note" action="/api/notes/{{ note.id }}" method="post" data-method="put" data-live="notes.changed">
@@ -188,5 +190,21 @@ A form with an `id` and `data-live` is merged instead of replaced, so nobody los
 - An answer with the code `STALE_REVISION`, from `venra.stale`, does the same for a form that was sent too late.
 
 The script adds a few words to a page. `<html data-say-keep-mine="Punyaku saja">` replaces one; the names are `broken`, `offline`, `match`, `theirs`, `empty`, `use-theirs`, `keep-mine`, `choose`, `merged`, `followed`, `gone` and `ended`.
+
+## Without a page load
+
+`data-into` on a link or a search form names the parts that follow the new address, separated by spaces. The rest of the page stays, the address changes, and the back button works:
+
+```html
+<form id="find" action="/notes" data-into="notes find">
+  <input name="search" type="search" value="{{ search }}" data-autosubmit>
+</form>
+<section id="notes">
+  ..
+  <a href="/notes?page=2" data-into="notes">Next</a>
+</section>
+```
+
+The server answers with the whole page as always, so the route needs nothing extra, the address can be shared, and everything works without JavaScript too. With `data-autosubmit` the search follows the typing. While a part waits for its answer it carries `aria-busy="true"`.
 
 After each update the script sends the event `venra:update` on `document`, for scripts of your own that follow the page.
