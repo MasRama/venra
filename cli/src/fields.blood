@@ -1,0 +1,230 @@
+namespace cli
+
+/// What a field of a feature holds.
+pub enum FieldKind { Text, Long, Email, Date, Number, YesNo, Choice { of: Vec<str> } }
+
+/// One field, as named after `venra make feature <name>`.
+pub struct Field { pub name: str, pub kind: FieldKind, pub optional: bool }
+
+pub const FIELD_HELP: str = """
+A field is <name>, <name>:<kind> or <name>:<kind>:optional. Kinds:
+  text      one line (the kind when none is given)
+  long      several lines
+  number    a whole number
+  yes-no    a checkbox
+  date      a day
+  email     an email address
+  a/b/c     one of the words between the slashes, such as draft/ready
+"""
+
+/// Every item has these already.
+priv const OWN_FIELDS: [str; 3] = ["id", "revision", "created_at"]
+
+/// Words Blood or SQL would read as something else than a name.
+priv const RESERVED: str = " break const continue else ensures enum false fn for if let loop match move mut namespace priv recur region requires return self struct test true while add all alter and as autoincrement between case check collate commit constraint create default deferrable delete distinct drop escape exists foreign from group having in index insert intersect into is isnull join limit not nothing notnull null on or order primary references select set table then to transaction union unique update using values when where "
+
+priv fn field_kind(word: str, whole: str) -> FieldKind fails { Problem } {
+    match word {
+        "text" => .Text,
+        "long" => .Long,
+        "number" => .Number,
+        "yes-no" => .YesNo,
+        "date" => .Date,
+        "email" => .Email,
+        _ => {
+            let of = word.split("/")
+            if of.len() < 2 { fail problem("Unknown kind \"$word\" in \"$whole\".\n\n${std.text.trim(FIELD_HELP)}") }
+            for i in 0..of.len() {
+                if !is_kebab(of[i]) { fail problem("\"${of[i]}\" in \"$whole\" cannot be a choice. Use lowercase letters, numbers and single hyphens; start with a letter.") }
+                for k in 0..i { if of[k] == of[i] { fail problem("\"$whole\" names \"${of[i]}\" twice.") } }
+            }
+            .Choice { of }
+        }
+    }
+}
+
+/// Reads the words after the feature's name. Without any, a feature has a title.
+pub fn read_fields(words: [str]) -> Vec<Field> fails { Problem } {
+    let out: Vec<Field> = []
+    for word in words {
+        let parts = word.split(":")
+        let optional = parts.len() > 1 && parts[parts.len() - 1] == "optional"
+        let known = if optional { parts.len() - 1 } else { parts.len() }
+        if known > 2 { fail problem("Cannot read \"$word\".\n\n${std.text.trim(FIELD_HELP)}") }
+        let kind = field_kind(if known == 2 { parts[1].clone() } else { "text" }, word)?
+        let name = snake(parts[0])
+        if !is_kebab(std.text.replace(name, "_", "-")) {
+            fail problem("Invalid field name \"${parts[0]}\". Use lowercase letters, numbers, and single hyphens; start with a letter.")
+        }
+        for own in OWN_FIELDS { if own == name { fail problem("Every feature has \"$name\" already.") } }
+        if RESERVED.contains(" $name ") { fail problem("\"$name\" is a word of Blood or SQL. Choose another name for the field.") }
+        for f in out { if f.name == name { fail problem("The field \"$name\" is named twice.") } }
+        if optional && kind is .YesNo { fail problem("\"$word\": a checkbox is always yes or no, so it cannot be optional.") }
+        out.push(Field { name, kind, optional })
+    }
+    if out.len() == 0 { out.push(Field { name: "title", kind: .Text, optional: false }) }
+    if !(out[0].kind is .Text) || out[0].optional {
+        fail problem("The first field is what people recognise an item by, so it has to be a text that is not optional, such as \"name\".")
+    }
+    out
+}
+
+/// `due_date` as `Due date`: the text people read.
+pub fn label(f: Field) -> str {
+    let text = std.text.replace(f.name, "_", " ")
+    let first: view str = text[0..1]
+    let rest: view str = text[1..]
+    "${std.text.ascii_upper_str(first.to_owned())}${rest.to_owned()}"
+}
+
+priv fn choices_name(f: Field) -> str { "${std.text.ascii_upper_str(f.name)}_CHOICES" }
+
+priv fn blood_type(f: Field) -> str {
+    let plain = match f.kind { .Number => "i64", .YesNo => "bool", _ => "str" }
+    if f.optional { "Option<$plain>" } else { plain }
+}
+
+priv fn sql_type(f: Field) -> str {
+    let plain = match f.kind { .Number | .YesNo => "INTEGER", _ => "TEXT" }
+    if f.optional { plain } else { "$plain NOT NULL" }
+}
+
+/// The value of a new item's field, before anyone filled it in.
+priv fn blank(f: Field) -> str {
+    if f.optional { return ".None" }
+    match f.kind {
+        .Number => "0",
+        .YesNo => "false",
+        .Choice { of: _ } => "${choices_name(f)}[0].clone()",
+        _ => "\"\"",
+    }
+}
+
+/// The code that reads the field from a form.
+priv fn reading(f: Field) -> str {
+    let none = if f.optional { "_or_none" } else { "" }
+    let must = if f.optional { "" } else { "min: 1, min_message: \"${label(f)} is required\", " }
+    match f.kind {
+        .Text => "form.text$none(\"${f.name}\", venra.TextRule { ${must}max: 200, label: \"${label(f)}\" })",
+        .Long => "form.text$none(\"${f.name}\", venra.TextRule { ${must}max: 10_000 })",
+        .Email => "form.text$none(\"${f.name}\", venra.email_rule())",
+        .Date => "form.text$none(\"${f.name}\", venra.date_rule())",
+        .Number => "form.number$none(\"${f.name}\")",
+        .YesNo => "form.flag(\"${f.name}\")",
+        .Choice { of: _ } => "form.choice$none(\"${f.name}\", ${choices_name(f)})",
+    }
+}
+
+priv fn json_line(f: Field) -> str {
+    let maybe = if f.optional { "maybe_" } else { "" }
+    let kind = match f.kind { .Number => "${maybe}int", .YesNo => "bool", _ => "${maybe}text" }
+    "    j.$kind(\"${f.name}\", item.${f.name})\n"
+}
+
+/// A value the generated test fills in, as JSON.
+priv fn sample(f: Field, first: str) -> str {
+    match f.kind {
+        .Text | .Long => "\\\"$first\\\"",
+        .Email => "\\\"someone@example.com\\\"",
+        .Date => "\\\"2027-01-31\\\"",
+        .Number => "7",
+        .YesNo => "true",
+        .Choice { of } => "\\\"${of[0]}\\\"",
+    }
+}
+
+/// The field in the form.
+priv fn control(f: Field, first: bool) -> str {
+    let n = f.name.clone()
+    let must = if f.optional { "" } else { " required" }
+    let focus = if first { " autofocus?=\"{{ new }}\"" } else { "" }
+    let start = "    <label>${label(f)}"
+    let end = "</label>\n"
+    let input = match f.kind {
+        .Text => " <input name=\"$n\" value=\"{{ item.$n }}\" maxlength=\"200\" autocomplete=\"off\"$must$focus>",
+        .Email => " <input name=\"$n\" type=\"email\" value=\"{{ item.$n }}\" autocomplete=\"off\"$must>",
+        .Date => " <input name=\"$n\" type=\"date\" value=\"{{ item.$n }}\"$must>",
+        .Number => " <input name=\"$n\" type=\"number\" step=\"1\" value=\"{{ item.$n }}\"$must>",
+        .Long => " <textarea name=\"$n\" rows=\"5\" maxlength=\"10000\"$must>{{ item.$n }}</textarea>",
+        .YesNo => {
+            start = "    <label class=\"tick\">"
+            "<input name=\"$n\" type=\"checkbox\" checked?=\"{{ item.$n }}\"> ${label(f)}"
+        }
+        .Choice { of: _ } => {
+            let empty = if f.optional { "\n      <option value=\"\"></option>" } else { "" }
+            let chosen = if f.optional { "(item.$n.clone() ?? \"\") == choice" } else { "item.$n == choice" }
+            let choice = "      @for choice in ${choices_name(f)}\n      <option selected?=\"{{ $chosen }}\">{{ choice }}</option>\n      @end\n"
+            " <select name=\"$n\"$must>$empty\n$choice    </select>"
+        }
+    }
+    "$start$input$end    <p data-error=\"$n\" role=\"alert\"></p>\n"
+}
+
+/// The field in the list. The first one opens the item.
+priv fn cell(f: Field) -> str {
+    match f.kind {
+        .YesNo => "          <td>{{ if item.${f.name} { \"Yes\" } else { \"No\" } }}</td>\n",
+        .Number => "          <td class=\"number\">{{ item.${f.name} }}</td>\n",
+        _ => "          <td>{{ item.${f.name} }}</td>\n",
+    }
+}
+
+/// What the feature's templates leave to its fields: the text to look for, and what goes there.
+pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
+    let consts: str = ""
+    let columns: str = ""
+    let members: str = ""
+    let names: str = ""
+    let blanks: str = ""
+    let readings: str = ""
+    let json: str = ""
+    let values: str = ""
+    let sets: str = ""
+    let controls: str = ""
+    let heads: str = ""
+    let cells: str = ""
+    let body: str = ""
+    let changed: str = ""
+    for i in 0..fields.len() {
+        let f = fields[i]
+        let n = f.name.clone()
+        if f.kind is .Choice { of } {
+            consts.push("priv const ${choices_name(f)}: [str; ${of.len()}] = [${std.text.join(of.map({ c => "\"$c\"" }), ", ")}]\n")
+        }
+        columns.push("  $n ${sql_type(f)},\n")
+        members.push("    $n: ${blood_type(f)},\n")
+        names.push("$n, ")
+        blanks.push("$n: ${blank(f)}, ")
+        readings.push("        $n: ${reading(f)},\n")
+        json.push(json_line(f))
+        values.push("$${item.$n}, ")
+        sets.push("$n = $${item.$n}, ")
+        controls.push(control(f, i == 0))
+        if !(f.kind is .Long) {
+            heads.push(if f.kind is .Number { "<th scope=\"col\" class=\"number\">${label(f)}</th>" } else { "<th scope=\"col\">${label(f)}</th>" })
+            if i > 0 { cells.push(cell(f)) }
+        }
+        body.push(",\\\"$n\\\":${sample(f, "First")}")
+        changed.push(",\\\"$n\\\":${sample(f, "Second")}")
+    }
+    let sent: view str = body[1..]
+    [
+        ("{{consts}}", consts),
+        ("{{columns}}", columns),
+        ("{{members}}", members),
+        ("{{names}}", names),
+        ("{{blanks}}", blanks),
+        ("{{readings}}", readings),
+        ("{{json}}", json),
+        ("{{values}}", values),
+        ("{{sets}}", sets),
+        ("{{controls}}", controls),
+        ("{{heads}}", heads),
+        ("{{cells}}", cells),
+        ("{{body}}", "{${sent.to_owned()}}"),
+        ("{{changed}}", "{\\\"revision\\\":1$changed}"),
+        ("{{first}}", fields[0].name.clone()),
+        ("{{first_label}}", label(fields[0])),
+        ("{{first_lower}}", std.text.ascii_lower_str(label(fields[0]))),
+    ]
+}

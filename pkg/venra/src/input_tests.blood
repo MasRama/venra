@@ -1,0 +1,39 @@
+namespace venra
+
+priv fn body_of(text: str) -> Input {
+    let bytes: [u8] = text
+    Input.from_json(bytes)
+}
+
+/// The names of the refused fields.
+priv fn wrong_fields(mut i: Input) -> Vec<str> {
+    try {
+        i.check()?
+        []
+    } catch { Refusal { errors, .. } => errors.map({ e => e.field.clone() }) }
+}
+
+test "dates exist" {
+    for good in ["2027-01-31", "2028-02-29", "2000-02-29"] { assert is_date(good) }
+    for bad in ["", "2027-02-29", "1900-02-29", "2027-04-31", "2027-13-01", "2027-00-10", "2027-01-00", "2027-1-31", "31-01-2027", "2027-01-31T00"] { assert !is_date(bad) }
+}
+
+test "an empty field is nothing, and a wrong one is refused" {
+    let i = body_of("{\"a\":null,\"b\":\"  \",\"c\":\"x\",\"d\":7,\"e\":\"draft\",\"f\":true}")
+    assert i.text_or_none("a", TextRule {}) is .None
+    assert i.text_or_none("b", date_rule()) is .None
+    assert i.number_or_none("a") is .None
+    assert i.number_or_none("missing") is .None
+    assert i.number("d") == 7
+    assert i.choice("e", ["draft", "ready"]) == "draft"
+    assert i.choice_or_none("b", ["draft"]) is .None
+    assert i.flag("f") && !i.flag("missing")
+    assert wrong_fields(mut i).len() == 0
+
+    let _ = i.text_or_none("c", date_rule())
+    let _ = i.number("a")
+    let _ = i.number("d", 8)
+    let _ = i.choice("missing", ["draft"])
+    let _ = i.flag("e")
+    assert wrong_fields(mut i) == ["c", "a", "d", "missing", "e"]
+}

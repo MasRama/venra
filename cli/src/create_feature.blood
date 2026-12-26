@@ -70,9 +70,10 @@ pub fn with_link(layout: str, link: str) -> Option<str> {
     if added { .Some(out) } else { .None }
 }
 
-/// Adds a feature to the application in the current folder. Nothing that exists is overwritten.
-pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+/// Adds a feature with the fields in `words` to the application in the current folder. Nothing that exists is overwritten.
+pub fn create_feature(name: str, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     check_feature_name(name)?
+    let pieces = field_pieces(read_fields(words)?)
     if !std.sys.Fs.exists(MAIN)? { fail problem("There is no $MAIN here. Run this in the folder of a Venra application.") }
     let file = "src/${snake(name)}.blood"
     let tests = "src/${snake(name)}_tests.blood"
@@ -90,6 +91,7 @@ pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sy
     for f in files {
         let text = f.1.clone()
         for piece in FEATURE_PAGE { text = std.text.replace(text, piece.0, if pages { piece.1 } else { "" }) }
+        for piece in pieces { text = std.text.replace(text, piece.0, piece.1) }
         std.sys.Fs.write_atomic(f.0, std.text.replace(filled(text, name), "{{stamp}}", time))?
         say("Created ${f.0}")
     }

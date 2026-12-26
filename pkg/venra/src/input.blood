@@ -2,7 +2,7 @@ namespace venra
 
 /// The shape a text field must have beyond its length.
 @derive(Copy, Eq)
-pub enum Pattern { Any, Email, Slug, SixDigits, Uuid }
+pub enum Pattern { Any, Email, Slug, SixDigits, Uuid, Date }
 
 /// Rules for a text field. Lengths count UTF-16 units, as browsers do.
 pub struct TextRule {
@@ -126,6 +126,47 @@ pub fn Input.change(mut i: Input, name: str, rule: TextRule) -> Change {
     }
 }
 
+/// Whether the body leaves `name` out, or holds `null` or nothing but spaces under it, as an empty field of a form does.
+priv fn left_empty(i: Input, name: str) -> bool {
+    let .Some(v) = i.body.get_view(name) else { return true }
+    if v.is_null() { return true }
+    match v.as_str() { .Some(text) => trimmed(text).len() == 0, .None => false }
+}
+
+/// A text field that may stay empty.
+pub fn Input.text_or_none(mut i: Input, name: str, rule: TextRule) -> Option<str> {
+    if left_empty(i, name) { .None } else { i.maybe_text(name, rule) }
+}
+
+/// One of `choices`. Returns `""` when it was refused.
+pub fn Input.choice(mut i: Input, name: str, choices: [str]) -> str {
+    let given: str = ""
+    if i.body.get_view(name) is .Some(v) { given = v.as_str() ?? "" }
+    for c in choices { if c == given { return given } }
+    i.mistyped = true
+    i.reject(name, "Choose one of: ${std.text.join(choices.to_vec(), ", ")}")
+    ""
+}
+
+/// One of `choices`, or nothing.
+pub fn Input.choice_or_none(mut i: Input, name: str, choices: [str]) -> Option<str> {
+    if left_empty(i, name) { .None } else { .Some(i.choice(name, choices)) }
+}
+
+/// A checkbox. One that was left out counts as not ticked.
+pub fn Input.flag(mut i: Input, name: str) -> bool {
+    let given: Option<bool> = .Some(false)
+    let got: str = ""
+    if i.body.get_view(name) is .Some(v) {
+        given = v.as_bool()
+        got = kind_name(v)
+    }
+    given ?? {
+        wanted(mut i, name, "boolean", got)
+        false
+    }
+}
+
 /// Rules for a list of texts.
 pub struct ListRule {
     /// Refuses empty items with this message.
@@ -202,6 +243,26 @@ pub fn Input.positive(mut i: Input, name: str) -> i64 {
     x.to_i64()
 }
 
+/// A whole number between `low` and `high`. Returns `0` when it was refused.
+pub fn Input.number(mut i: Input, name: str, low: i64 = -9_007_199_254_740_991, high: i64 = 9_007_199_254_740_991) -> i64 {
+    let given: Option<f64> = .None
+    if i.body.get_view(name) is .Some(v) && v.is_number() { given = v.as_f64() }
+    let x = given ?? 0.5
+    if x != x.trunc() {
+        i.mistyped = true
+        i.reject(name, "Enter a whole number")
+        return 0
+    }
+    if x < low.to_f64() { i.reject(name, "Enter $low or more"); return 0 }
+    if x > high.to_f64() { i.reject(name, "Enter $high or less"); return 0 }
+    x.to_i64()
+}
+
+/// A whole number between `low` and `high`, or nothing.
+pub fn Input.number_or_none(mut i: Input, name: str, low: i64 = -9_007_199_254_740_991, high: i64 = 9_007_199_254_740_991) -> Option<i64> {
+    if left_empty(i, name) { .None } else { .Some(i.number(name, low, high)) }
+}
+
 /// Reads a whole number from query text. Absent text is not a problem and gives `None`.
 pub fn Input.whole(mut i: Input, name: str, raw: Option<str>, low: i64, high: i64 = 9_007_199_254_740_991) -> Option<i64> {
     let .Some(given) = raw else { return .None }
@@ -258,6 +319,9 @@ pub fn name_rule() -> TextRule {
 pub fn email_rule() -> TextRule {
     TextRule { pattern: .Email, pattern_message: "Invalid email format", label: "Email", lowercase: true }
 }
+
+/// The rule for a date, written as `2027-01-31` the way `<input type="date">` sends it.
+pub fn date_rule() -> TextRule { TextRule { pattern: .Date, pattern_message: "Enter a date" } }
 
 /// The rule for choosing a password.
 pub fn new_password_rule() -> TextRule {

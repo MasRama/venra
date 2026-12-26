@@ -43,3 +43,26 @@ test "a migration number is used once" {
     let third = free_stamp(at, "\"${first}_create_notes.sql\" \"${second}_create_stock_items.sql\"")
     assert first == stamp(at) && first < second && second < third
 }
+
+priv fn refusal_of(words: [str]) -> str {
+    try {
+        let _ = read_fields(words)?
+        ""
+    } catch { Problem { what } => what }
+}
+
+test "fields" {
+    assert read_fields([])?[0].name == "title"
+    let fields = read_fields(["name", "due-date:date:optional", "status:draft/in-review", "active:yes-no"])?
+    assert fields.len() == 4 && fields[1].name == "due_date" && fields[1].optional && label(fields[1]) == "Due date"
+    assert fields[2].kind is .Choice { of } && of == ["draft", "in-review"]
+    assert refusal_of(["name:money"]).contains("Unknown kind \"money\"")
+    assert refusal_of(["name:draft/"]).contains("cannot be a choice")
+    assert refusal_of(["name", "status:a/a"]).contains("twice")
+    assert refusal_of(["name", "name:long"]).contains("twice")
+    assert refusal_of(["name", "id"]).contains("already")
+    assert refusal_of(["name", "order:number"]).contains("Blood or SQL")
+    assert refusal_of(["name", "Price"]).contains("Invalid field name")
+    assert refusal_of(["name", "done:yes-no:optional"]).contains("cannot be optional")
+    for bad in ["price:number", "name:optional", "body:long"] { assert refusal_of([bad.clone()]).contains("The first field") }
+}
