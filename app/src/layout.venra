@@ -152,17 +152,17 @@
 @end
 @end
 
-{{-- Links between the pages of a list. `query` holds what the list is filtered by, such as `&limit=5`. --}}
-@pub view pager(path: str, query: str, number: i64, last: i64)
+{{-- Links between the pages of the list in the part `list`. `query` holds what it is filtered by, such as `&limit=5`. --}}
+@pub view pager(path: str, query: str, number: i64, last: i64, list: str)
 <nav class="pager" aria-label="Pages">
   @if number > 1
-  <a class="button small" href="{{ "$path?page=${number - 1}$query" }}">← Previous</a>
+  <a class="button small" href="{{ "$path?page=${number - 1}$query" }}" data-into="{{ list }}">← Previous</a>
   @else
   <span class="button small" aria-disabled="true">← Previous</span>
   @end
   <span>Page {{ number }} of {{ last }}</span>
   @if number < last
-  <a class="button small" href="{{ "$path?page=${number + 1}$query" }}">Next →</a>
+  <a class="button small" href="{{ "$path?page=${number + 1}$query" }}" data-into="{{ list }}">Next →</a>
   @else
   <span class="button small" aria-disabled="true">Next →</span>
   @end

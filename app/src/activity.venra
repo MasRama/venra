@@ -3,7 +3,7 @@
 @slot actions
 <span class="total live" id="total" data-live="activity.recorded">{{ app.words.count(total, "event", "events") }}</span>
 @end
-<form class="filters" action="/activity" aria-label="Filter activity">
+<form class="filters" id="filters" action="/activity" aria-label="Filter activity" data-into="feed filters">
   <label>
     Action
     <input name="action" list="actions" value="{{ wanted.action }}" maxlength="120" placeholder="Any action" autocomplete="off">
@@ -16,7 +16,7 @@
   <label>To <input name="to" type="date" value="{{ wanted.until }}"></label>
   <div>
     @if is_filtered(wanted)
-    <a class="plain" href="/activity">Clear</a>
+    <a class="plain" href="/activity" data-into="feed filters">Clear</a>
     @end
     <button class="search-submit">Filter</button>
   </div>
@@ -63,7 +63,7 @@
     @end
   </div>
   @end
-  {{ app.layout.pager("/activity", query, number, last) }}
+  {{ app.layout.pager("/activity", query, number, last, "feed") }}
 </section>
 @end
 @end

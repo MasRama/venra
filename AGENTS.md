@@ -7,5 +7,5 @@
 - `cli/src/view_scan.blood` decides how a value in a view is made safe. A place it does not know must refuse the value.
 - When the view language changes, change `editors/vscode/syntaxes/venra.tmLanguage.json` and `docs/views.md` with it.
 - When the framework's public API changes, change `cli/src/*_template.blood` with it.
-- After edits: `blood check`, `blood test`. After changes to requests or answers also `tests/parity.sh`.
+- After edits: `blood check`, `blood test`. After changes to requests or answers also `tests/parity.sh`, and after changes to `/venra.js` or a page `tests/browser.sh`.
 - `blood guide` explains the language, `blood guide list` its topics.

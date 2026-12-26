@@ -122,8 +122,10 @@ function reveal(part, data) {
 }
 
 document.addEventListener('submit', async (event) => {
-  let form = event.target;
-  if (event.defaultPrevented || !form.getAttribute('action')?.startsWith('/api/')) return;
+  const form = event.target;
+  if (event.defaultPrevented) return;
+  if (form.dataset.into && (form.getAttribute('method') ?? 'get').toLowerCase() === 'get') return search(event);
+  if (!form.getAttribute('action')?.startsWith('/api/')) return;
   event.preventDefault();
   if (form.ariaBusy === 'true') return;
   quiet(form);
@@ -148,13 +150,11 @@ document.addEventListener('submit', async (event) => {
     }
     if (isLive(form)) settle(form); else form.reset();
     await refresh();
-    form = latest(form);
-    announce(message, form);
+    announce(message, form.isConnected ? form : null);
   } catch (error) {
     form.ariaBusy = null;
     if (error.code === 'STALE_REVISION' && isLive(form)) {
       await refresh().catch(() => {});
-      form = latest(form);
       error.message = say(form.querySelector('[data-conflict]') ? 'choose' : 'merged');
       announce('', form);
     }
@@ -164,8 +164,70 @@ document.addEventListener('submit', async (event) => {
   }
 });
 
+/** Whether the form on its way was sent by `data-autosubmit`, so that each letter does not become a step of the back button. */
+let automatic = false;
+function autosubmit(form) {
+  automatic = true;
+  form.requestSubmit();
+  automatic = false;
+}
+let typing;
 document.addEventListener('change', ({ target }) => {
-  if ('autosubmit' in target.dataset) target.form.requestSubmit();
+  if (!('autosubmit' in target.dataset)) return;
+  clearTimeout(typing);
+  autosubmit(target.form);
+});
+document.addEventListener('input', ({ target }) => {
+  if (!('autosubmit' in target.dataset) || !target.form?.dataset.into) return;
+  clearTimeout(typing);
+  typing = setTimeout(autosubmit, 200, target.form);
+});
+
+const listed = (text) => (text ?? '').split(' ').filter(Boolean);
+
+/** Shows what a form with `data-into` finds without leaving the page. */
+function search(event) {
+  const form = event.target;
+  const url = new URL(form.getAttribute('action') ?? location.pathname, location.href);
+  if (url.origin !== location.origin) return;
+  event.preventDefault();
+  clearTimeout(typing);
+  url.search = new URLSearchParams([...new FormData(form, event.submitter)].filter(([, value]) => typeof value === 'string'));
+  go(url, listed(form.dataset.into), automatic);
+}
+
+document.addEventListener('click', (event) => {
+  const link = event.target.closest?.('a[data-into]');
+  if (!link || event.defaultPrevented || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (link.origin !== location.origin || link.target || link.hasAttribute('download')) return;
+  event.preventDefault();
+  go(new URL(link.href), listed(link.dataset.into)).then(() => {
+    const first = document.getElementById(listed(link.dataset.into)[0]);
+    if (first?.getBoundingClientRect().top < 0) first.scrollIntoView();
+  });
+});
+
+/** Parts that followed an address without a page load. The back button brings them all up to date. */
+const moved = new Set(history.state?.into);
+/** Parts the next update has to bring up to date, besides the live ones. */
+const wanted = new Set();
+
+/** Makes `url` the address of this page and updates the parts `into` from it. */
+function go(url, into, replace = false) {
+  for (const id of into) {
+    moved.add(id);
+    wanted.add(id);
+    document.getElementById(id)?.setAttribute('aria-busy', 'true');
+  }
+  if (url.href !== location.href) {
+    const state = { into: [...moved] };
+    if (!replace) history.replaceState(state, '');
+    history[replace ? 'replaceState' : 'pushState'](state, '', url);
+  }
+  return refresh().catch(() => location.reload());
+}
+addEventListener('popstate', ({ state }) => {
+  if (state?.into) go(location, [...moved, ...state.into]);
 });
 
 const TIMES = { '': { dateStyle: 'medium', timeStyle: 'short' }, day: { dateStyle: 'medium' }, clock: { timeStyle: 'short' } };
@@ -185,10 +247,6 @@ function localise(root) {
 
 const parts = () => [...document.querySelectorAll('[data-live][id]')];
 const isLive = (part) => 'live' in part.dataset && part.id !== '';
-/** The part that stands where `part` stood before an update. */
-const latest = (part) => (!part.isConnected && part.id && document.getElementById(part.id)) || part;
-/** Someone is typing in this part, so replacing it would lose their text. */
-const busy = (part) => part.contains(document.activeElement) && document.activeElement.matches('input, textarea, select, [contenteditable]');
 /** What the server sent for each part, to see whether it now sends something else. */
 const sent = new WeakMap(parts().map((part) => [part, part.outerHTML]));
 localise(document);
@@ -258,36 +316,99 @@ function dispute(form, name, inputs, theirs) {
 }
 
 /**
- * Carries what someone typed in `form` over to `fresh`, the same form with what is saved now. Fields they did not touch
- * follow the saved version. Where both changed a field, the form asks.
+ * Compares what someone typed in `form` with `fresh`, the same form with what is saved now. Returns what to do once the
+ * form shows `fresh`: put back what was typed, and ask where both changed a field.
  */
 function merge(form, fresh) {
   const before = byName(form);
+  const typed = [];
   let followed = false;
   for (const [name, inputs] of byName(fresh)) {
     const old = before.get(name);
     if (!old) continue;
     const [base, mine, theirs] = [values(old, true), values(old), values(inputs, true)];
     const open = form.querySelector(`[data-conflict="${CSS.escape(name)}"]`);
-    if (same(mine, base)) {
-      followed ||= !same(base, theirs) && inputs[0].type !== 'hidden';
-      continue;
+    if (same(mine, base)) followed ||= !same(base, theirs) && inputs[0].type !== 'hidden';
+    else typed.push([name, mine, !same(mine, theirs) && (open || !same(base, theirs)) && theirs]);
+  }
+  for (const note of form.querySelectorAll('[data-conflict]')) note.remove();
+  return () => {
+    const now = byName(form);
+    for (const [name, mine, theirs] of typed) {
+      fill(now.get(name), mine);
+      if (theirs) dispute(form, name, now.get(name), theirs);
     }
-    fill(inputs, mine);
-    if (inputs[0].type === 'file') inputs[0].files = old[0].files;
-    if (!same(mine, theirs) && (open || !same(base, theirs))) dispute(fresh, name, inputs, theirs);
-  }
-  for (const place of form.querySelectorAll('[data-error]')) {
-    const now = fresh.querySelector(`[data-error="${CSS.escape(place.dataset.error)}"]`);
-    if (now) now.textContent = place.textContent;
-  }
-  if (followed) announce(say('followed'), fresh);
+    if (followed) announce(say('followed'), form);
+  };
 }
 
-/** The element in `fresh` that stands where `focus` stood in `part`. */
-function counterpart(focus, part, fresh) {
-  if (focus.id) return fresh.querySelector(`#${CSS.escape(focus.id)}`);
-  return part.elements && fresh.elements[[...part.elements].indexOf(focus)];
+// `form.id` and the like give a field when one has that name.
+const attribute = (node, name) => node.getAttribute?.(name) ?? '';
+const keyOf = (node) => attribute(node, 'id') || attribute(node, 'data-key');
+/** Whether `old` can become `fresh`. */
+const alike = (old, fresh) => old.nodeName === fresh.nodeName && !keyOf(old) && !keyOf(fresh) && ['type', 'name'].every((name) => attribute(old, name) === attribute(fresh, name));
+const isElement = (node) => node.nodeType === Node.ELEMENT_NODE;
+/** What visitors and this script change themselves, and an update leaves as it is. */
+const own = (name) => name === 'open' || name === 'tabindex' || name === 'aria-busy';
+
+/**
+ * Turns `old` into `fresh` and touches only what differs, so that everything else keeps its focus, its place while
+ * scrolling and its running animations. Fields someone changed keep what they hold.
+ */
+function morph(old, fresh) {
+  if (old.isEqualNode(fresh)) return;
+  if (!isElement(old)) { old.data = fresh.data; return; }
+  const field = old.matches('input:not([type="file"]), textarea, select');
+  const held = field && values([old]);
+  const touched = field && !same(held, values([old], true));
+  for (const { name } of [...old.attributes]) if (!own(name) && !fresh.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of fresh.attributes) {
+    if (!own(name) && old.getAttribute(name) !== value) old.setAttribute(name, value);
+  }
+  // A message this script put here stays until the form is sent again.
+  if (!('error' in old.dataset || 'notice' in old.dataset) || fresh.childNodes.length) morphChildren(old, fresh);
+  if (field) fill([old], touched ? held : values([old], true));
+}
+
+function morphChildren(old, fresh) {
+  const next = [...fresh.childNodes];
+  const staying = new Set(next.map(keyOf));
+  const keyed = new Map();
+  for (const child of [...old.children]) {
+    if (!keyOf(child)) continue;
+    if (staying.has(keyOf(child))) keyed.set(keyOf(child), child); else child.remove();
+  }
+  let at = old.firstChild;
+  next.forEach((child, i) => {
+    while (at && !isElement(at) && isElement(child)) at = drop(at);
+    const match = keyOf(child) ? keyed.get(keyOf(child)) : counterpart(at, child, next.slice(i + 1));
+    if (!match || match.nodeName !== child.nodeName) return old.insertBefore(child, at);
+    if (!keyOf(match)) while (at !== match && !keyOf(at)) at = drop(at);
+    if (at === match) at = at.nextSibling;
+    else if (old.moveBefore) old.moveBefore(match, at);
+    else old.insertBefore(match, at);
+    // A live form is merged by itself.
+    if (!(match instanceof HTMLFormElement && isLive(match))) morph(match, child);
+  });
+  while (at) at = drop(at);
+}
+function drop(node) {
+  const next = node.nextSibling;
+  node.remove();
+  return next;
+}
+
+/** The child from `at` on that becomes `child`, or nothing when `child` is new. `later` are the children after it. */
+function counterpart(at, child, later) {
+  if (!at) return null;
+  if (!isElement(child)) return at.nodeType === child.nodeType ? at : null;
+  if (at.isEqualNode(child)) return at;
+  if (later.some((other) => at.isEqualNode(other))) return null;
+  const rest = [];
+  for (let node = at; node; node = node.nextElementSibling) if (alike(node, child)) rest.push(node);
+  const equal = rest.find((node) => node.isEqualNode(child));
+  if (equal || rest[0] === at) return equal ?? at;
+  return later.some((other) => alike(at, other)) ? null : rest[0];
 }
 
 /** The page shows something deleted. A form keeps what was typed but cannot be sent. */
@@ -313,34 +434,36 @@ async function update(turn) {
     if (ended) keep(say('ended'));
     return location.assign(res.url);
   }
-  if (res.status === 403) return location.reload();
+  if (res.status === 403 || (!res.ok && wanted.size)) return location.reload();
   if (res.status === 404) return gone();
   if (!res.ok) return;
   const next = new DOMParser().parseFromString(await res.text(), 'text/html');
   if (turn !== asked) return newest;
-  for (const part of parts()) {
+  const following = [...wanted].map((id) => document.getElementById(id));
+  if ([...wanted].some((id, i) => !following[i] || !next.getElementById(id))) return location.reload();
+  if (wanted.size) document.title = next.title;
+  wanted.clear();
+  const html = new Map([...next.querySelectorAll('[data-live][id]'), ...following.map(({ id }) => next.getElementById(id))].map((part) => [part.id, part.outerHTML]));
+  localise(next);
+  for (const part of new Set([...following, ...parts()])) {
     const fresh = next.getElementById(part.id);
-    const html = fresh?.outerHTML;
-    if (!fresh || html === sent.get(part)) continue;
-    const isForm = part instanceof HTMLFormElement;
+    if (following.includes(part)) part.removeAttribute('aria-busy');
+    // The part went with the one around it, or stands as it was sent.
+    if (!fresh || !part.isConnected || html.get(part.id) === sent.get(part)) continue;
     // While a form is on its way, its answer brings the next update.
-    if (isForm && part.ariaBusy === 'true') continue;
-    if (!isForm && busy(part)) { part.addEventListener('focusout', soon, { once: true }); continue; }
+    if (part instanceof HTMLFormElement && part.ariaBusy === 'true') continue;
     const focus = part.contains(document.activeElement) && document.activeElement;
-    const [from, to] = [focus?.selectionStart, focus?.selectionEnd];
-    if (isForm) merge(part, fresh);
-    // A part that took the focus below carries a tabindex the server does not know of.
-    if (part.hasAttribute('tabindex')) fresh.tabIndex = part.tabIndex;
-    localise(fresh);
-    sent.set(fresh, html);
-    part.replaceWith(fresh);
-    if (!focus) continue;
-    const again = counterpart(focus, part, fresh);
-    if (!again) fresh.tabIndex = -1;
-    (again || fresh).focus({ preventScroll: true });
-    // Fields such as `email` have no selection.
-    if (again && from != null) again.setSelectionRange(from, to);
+    sent.set(part, html.get(part.id));
+    const finish = part instanceof HTMLFormElement && isLive(part) && merge(part, fresh);
+    // `fresh` gives its new elements away, and parts inside it are still to be compared.
+    morph(part, fresh.cloneNode(true));
+    if (finish) finish();
+    if (!focus || focus.isConnected) continue;
+    if (!part.hasAttribute('tabindex')) part.tabIndex = -1;
+    part.focus({ preventScroll: true });
   }
+  for (const part of parts()) if (!sent.has(part)) sent.set(part, html.get(part.id));
+  tune();
   document.dispatchEvent(new Event('venra:update'));
 }
 
@@ -356,8 +479,16 @@ function soon() {
   }, 80);
 }
 
-const topics = new Set(parts().flatMap((part) => part.dataset.live.split(' ').filter(Boolean)));
+const topics = new Set();
 let stream;
+/** Listens for the topics of parts an update brought. */
+function tune() {
+  const before = topics.size;
+  for (const part of parts()) for (const topic of listed(part.dataset.live)) topics.add(topic);
+  if (topics.size === before) return;
+  hush();
+  follow();
+}
 function listen() {
   stream = new EventSource('/api/events');
   let dropped = false;
@@ -377,7 +508,7 @@ function hush() {
  * and pages in other tabs or kept for the back button would use them up.
  */
 function follow() { if (topics.size && !stream && !document.hidden) listen(); }
-follow();
+tune();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) return hush();
   if (!topics.size || stream) return;

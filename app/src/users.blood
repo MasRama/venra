@@ -284,7 +284,7 @@ priv fn show_list(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } 
         })
     }
     let query = "&limit=$limit&search=${app.words.in_address(search)}"
-    venra.page(list(me, entries, found.total, search, limit, app.layout.pager("/users", query, number, last)))
+    venra.page(list(me, entries, found.total, search, limit, app.layout.pager("/users", query, number, last, "list")))
 }
 
 priv fn show_one(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {

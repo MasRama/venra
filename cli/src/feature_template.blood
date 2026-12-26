@@ -166,7 +166,7 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
   @else
   <ul class="list">
     @for item in items
-    <li>
+    <li id="{{name}}-{{ item.id }}">
       <span>{{ item.title }}</span>
       <small>{{ venra.moment(item.created_at) }}</small>
       @if me.may("{{name}}.manage")
@@ -181,10 +181,10 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
   @if last > 1
   <nav class="steps" aria-label="Pages">
     @if number > 1
-    <a href="/{{name}}?page={{ number - 1 }}">Newer</a>
+    <a href="/{{name}}?page={{ number - 1 }}" data-into="{{name}}">Newer</a>
     @end
     @if number < last
-    <a href="/{{name}}?page={{ number + 1 }}">Older</a>
+    <a href="/{{name}}?page={{ number + 1 }}" data-into="{{name}}">Older</a>
     @end
   </nav>
   @end

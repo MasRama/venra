@@ -11,9 +11,9 @@ priv fn list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit:
                 venra_out2.raw("<a href=\"/users/new\" class=\"primary add\">New user</a>\n")
             }
         }
-        venra_out1.raw("<form class=\"search\" action=\"/users\" role=\"search\" aria-label=\"Find users\">\n  <label class=\"search-text\">\n    <span class=\"sr-only\">Search by name or email</span>\n    <svg viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"6\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"m13.5 13.5 3.5 3.5\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg>\n    <input name=\"search\" type=\"search\" value=\"")
+        venra_out1.raw("<form class=\"search\" id=\"find\" action=\"/users\" role=\"search\" aria-label=\"Find users\" data-into=\"list find\">\n  <label class=\"search-text\">\n    <span class=\"sr-only\">Search by name or email</span>\n    <svg viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"6\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"m13.5 13.5 3.5 3.5\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg>\n    <input name=\"search\" type=\"search\" value=\"")
         venra_out1.put(search) // src/users.venra:12
-        venra_out1.raw("\" placeholder=\"Search by name or email\">\n  </label>\n  <label class=\"search-limit\">\n    Per page\n    <select name=\"limit\" data-autosubmit>\n")
+        venra_out1.raw("\" placeholder=\"Search by name or email\" autocomplete=\"off\" data-autosubmit>\n  </label>\n  <label class=\"search-limit\">\n    Per page\n    <select name=\"limit\" data-autosubmit>\n")
         for n in [5i64, 10, 25, 50] { // src/users.venra:17
             venra_out1.raw("      <option")
             venra_out1.attribute("selected", n == limit) // src/users.venra:18
@@ -47,7 +47,9 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/users.venra:4
     let venra_out = venra.Markup.new()
     let user = entry.account // src/users.venra:49
     let may = reach(me, user.id, entry.roles.any({ r => r.slug == venra.ADMIN_ROLE })) // src/users.venra:50
-    venra_out.raw("<tr>\n  <td>\n    <div class=\"who\">\n      ")
+    venra_out.raw("<tr id=\"user-")
+    venra_out.put(user.id) // src/users.venra:51
+    venra_out.raw("\">\n  <td>\n    <div class=\"who\">\n      ")
     venra_out.put(badge(user)) // src/users.venra:54
     venra_out.raw("\n      <div>\n        <strong>")
     venra_out.put(user.name) // src/users.venra:56
