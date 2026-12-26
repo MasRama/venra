@@ -17,6 +17,7 @@ priv fn made_path(path: str) -> str { "$path.blood" }
 /// `write` false they are only listed.
 pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let changed: Vec<str> = []
+    let mistakes: Vec<str> = []
     let package = package_name()?
     let paths = [entry.path.clone() for entry in std.fs_ops.walk_dir("src")? if !entry.is_dir]
     paths.sort()
@@ -24,7 +25,10 @@ pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Proble
         if path.ends_with(ENDING) {
             let inner = std.text.replace(std.text.strip_suffix(path, ENDING) ?? "", "/", ".")
             let source = std.sys.Fs.read_text(path) ?? { fail problem("Cannot read $path.") }
-            let code = compile_views(path, "$package.${inner[4..]}", source)?
+            let code = try { compile_views(path, "$package.${inner[4..]}", source)? } catch { Problem { what } => {
+                mistakes.push(what)
+                continue
+            } }
             let made = made_path(path)
             if (std.sys.Fs.read_text(made) ?? "") == code { continue }
             changed.push(made.clone())
@@ -36,6 +40,7 @@ pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Proble
             if write { std.sys.Fs.remove(path)? }
         }
     }
+    if mistakes.len() > 0 { fail problem(std.text.join(mistakes, "\n")) }
     changed
 }
 

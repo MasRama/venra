@@ -168,6 +168,7 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
     @for item in items
     <li>
       <span>{{ item.title }}</span>
+      <small>{{ venra.moment(item.created_at) }}</small>
       @if me.may("{{name}}.manage")
       <form action="/api/{{name}}/{{ item.id }}" method="post" data-method="delete" data-confirm="Delete {{ item.title }}?">
         <button class="quiet" aria-label="Delete {{ item.title }}">Delete</button>
@@ -194,6 +195,6 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
 
 /// A feature's link in the layout, for those who may open it.
 priv const FEATURE_LINK: str = r#"    @if me.may("{{name}}.view")
-    <a href="/{{name}}" aria-current="{{ if title == "{{title}}" { "page" } else { "false" } }}">{{title}}</a>
+    <a href="/{{name}}" aria-current?="{{ venra.when(title == "{{title}}", "page") }}">{{title}}</a>
     @end
 "#

@@ -95,21 +95,21 @@ priv fn push_name(mut s: Scan, b: u8) {
 /// Attributes that hold an address a browser may follow. So does `data-then`, which `/venra.js` follows.
 priv const ADDRESSES: [str; 9] = ["href", "src", "action", "formaction", "poster", "cite", "data", "ping", "xlink:href"]
 
-/// The `Markup` method that shows a value here, or why none can.
-priv fn method_at(s: Scan) -> str fails { Problem } {
+/// The `Markup` method that shows a value here, or why none can. `name` is the attribute it stands in.
+priv fn method_at(s: Scan, name: str) -> str fails { Problem } {
     match s.place {
         .Text => "put",
         .Value => {
-            if s.attr.starts_with("on") { fail problem("{{ }} cannot stand in ${s.attr}: it would become part of a script. Put the value in a data- attribute and read it from there.") }
-            if s.attr == "style" || s.attr == "srcdoc" { fail problem("{{ }} cannot stand in ${s.attr}. Choose a class instead.") }
-            let address = s.attr.starts_with("data-then")
-            for a in ADDRESSES { if a == s.attr { address = true } }
+            if name.starts_with("on") { fail problem("{{ }} cannot stand in $name: it would become part of a script. Put the value in a data- attribute and read it from there.") }
+            if name == "style" || name == "srcdoc" { fail problem("{{ }} cannot stand in $name. Choose a class instead.") }
+            let address = name.starts_with("data-then")
+            for a in ADDRESSES { if a == name { address = true } }
             if address && s.head == "javascript:" { fail problem("{{ }} cannot stand in a javascript: address. Put the value in a data- attribute and read it from there.") }
             if !address { "put" } else if s.begun { "part" } else { "link" }
         }
         .Bare | .Equals => fail problem("Put quotes around the value of ${s.attr}: ${s.attr}=\"{{ .. }}\""),
         .Raw => fail problem("{{ }} cannot stand inside <${s.tag}>. Put the value in a data- attribute and read it from there."),
         .Comment => fail problem("{{ }} cannot stand in an HTML comment. Use {{-- --}} for notes."),
-        .TagName | .Tag | .Name => fail problem("{{ }} can stand in text or in a quoted value, not in a tag. For an attribute without a value write name?=\"{{ condition }}\"."),
+        .TagName | .Tag | .Name => fail problem("{{ }} can stand in text or in a quoted value, not in a tag. For an attribute that may be left out write name?=\"{{ condition }}\"."),
     }
 }
