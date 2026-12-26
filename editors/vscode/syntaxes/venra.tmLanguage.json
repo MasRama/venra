@@ -1,0 +1,194 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Venra",
+  "scopeName": "text.html.venra",
+  "injections": {
+    "L:text.html.venra - (meta.embedded | comment.block.venra)": {
+      "patterns": [
+        {
+          "include": "#note"
+        },
+        {
+          "include": "#value"
+        }
+      ]
+    },
+    "L:text.html.venra - (meta.tag | string | meta.embedded | comment)": {
+      "patterns": [
+        {
+          "include": "#directive"
+        }
+      ]
+    }
+  },
+  "patterns": [
+    {
+      "include": "text.html.basic"
+    }
+  ],
+  "repository": {
+    "note": {
+      "name": "comment.block.venra",
+      "begin": "\\{\\{--",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.begin.venra"
+        }
+      },
+      "end": "--\\}\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.definition.comment.end.venra"
+        }
+      }
+    },
+    "value": {
+      "name": "meta.embedded.line.blood",
+      "begin": "\\{\\{(?!--)",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.venra"
+        }
+      },
+      "end": "\\}\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.venra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "source.blood.venra#brace-group"
+        },
+        {
+          "include": "source.blood.venra"
+        }
+      ]
+    },
+    "directive": {
+      "patterns": [
+        {
+          "match": "^\\s*(@(?:pub )?view)\\s+([a-z_][A-Za-z0-9_]*)?(.*?)(?:(?<=\\))\\s+(with)\\s+([A-Za-z0-9_, \\t]+))?\\s*$",
+          "captures": {
+            "1": {
+              "name": "storage.type.directive.venra"
+            },
+            "2": {
+              "name": "entity.name.function.venra"
+            },
+            "3": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            },
+            "4": {
+              "name": "keyword.other.with.venra"
+            },
+            "5": {
+              "name": "variable.parameter.slot.venra"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@for)\\s+(.*?)\\s+(in)\\s+(.*)$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.venra"
+            },
+            "2": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            },
+            "3": {
+              "name": "keyword.control.venra"
+            },
+            "4": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@slot)\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.venra"
+            },
+            "2": {
+              "name": "variable.parameter.slot.venra"
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@let)\\s+([A-Za-z_][A-Za-z0-9_]*)?(.*)$",
+          "captures": {
+            "1": {
+              "name": "storage.type.directive.venra"
+            },
+            "2": {
+              "name": "variable.other.venra"
+            },
+            "3": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@(?:if|elseif|match|case|wrap))\\s+(.*)$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.venra"
+            },
+            "2": {
+              "name": "meta.embedded.line.blood",
+              "patterns": [
+                {
+                  "include": "source.blood.venra#brace-group"
+                },
+                {
+                  "include": "source.blood.venra"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "^\\s*(@(?:else|empty|end))\\s*$",
+          "captures": {
+            "1": {
+              "name": "keyword.control.directive.venra"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

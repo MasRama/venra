@@ -1,0 +1,85 @@
+{
+  "name": "venra",
+  "displayName": "Venra",
+  "description": "Syntax highlighting, folding and snippets for .venra views",
+  "version": "0.1.0",
+  "publisher": "masrama",
+  "license": "MIT",
+  "icon": "icon.png",
+  "private": true,
+  "homepage": "https://github.com/MasRama/venra/tree/main/editors/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/MasRama/venra/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/MasRama/venra.git",
+    "directory": "editors/vscode"
+  },
+  "keywords": [
+    "venra",
+    "blood",
+    "template",
+    "html"
+  ],
+  "categories": [
+    "Programming Languages",
+    "Snippets"
+  ],
+  "engines": {
+    "vscode": "^1.70.0"
+  },
+  "scripts": {
+    "test": "node --test",
+    "package": "vsce package --no-dependencies --out venra.vsix"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "venra",
+        "aliases": [
+          "Venra"
+        ],
+        "extensions": [
+          ".venra"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "scopeName": "source.blood.venra",
+        "path": "./syntaxes/blood.tmLanguage.json"
+      },
+      {
+        "language": "venra",
+        "scopeName": "text.html.venra",
+        "path": "./syntaxes/venra.tmLanguage.json",
+        "embeddedLanguages": {
+          "source.css": "css",
+          "source.js": "javascript"
+        }
+      }
+    ],
+    "snippets": [
+      {
+        "language": "venra",
+        "path": "./snippets.json"
+      }
+    ],
+    "configurationDefaults": {
+      "emmet.includeLanguages": {
+        "venra": "html"
+      },
+      "[venra]": {
+        "editor.snippetSuggestions": "top"
+      }
+    }
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1",
+    "tm-grammars": "1.34.3",
+    "vscode-oniguruma": "2.0.1",
+    "vscode-textmate": "9.4.1"
+  }
+}
