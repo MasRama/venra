@@ -37,6 +37,23 @@ priv fn sign_in(mut c: Ctx, user: StoredUser, facts: str) needs { Runtime, sql.D
     report_as(mut c, user.id, user.name, "auth.login", facts)
 }
 
+/// Signs an account in because another service vouches for it, such as Google. Asks for no password
+/// and no second factor, so call it only after that service has answered. False without such an account.
+pub fn sign_in_as(mut c: Ctx, id: str) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let .Some(user) = user_by_id(id)? else { return false }
+    sign_in(mut c, user, "{}")?
+    true
+}
+
+/// Signs the visitor out of this browser.
+pub fn sign_out(mut c: Ctx) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let session = c.cookie(SESSION_COOKIE) ?? ""
+    let actor = find_actor(session)?
+    end_session(session)?
+    c.set_cookie(SESSION_COOKIE, "", "/", 0)
+    if actor is .Some(me) { report_self(mut c, me, "auth.logout", "{}") }
+}
+
 priv fn register(mut c: Ctx, role: str) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
     let form = c.input()
     let name = form.text("name", name_rule())
@@ -140,11 +157,7 @@ priv fn current_user(mut c: Ctx) -> Answer needs { sql.Db } fails { Refusal, sql
 }
 
 priv fn logout(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Trouble, sql.Error } {
-    let session = c.cookie(SESSION_COOKIE) ?? ""
-    let actor = find_actor(session)?
-    end_session(session)?
-    c.set_cookie(SESSION_COOKIE, "", "/", 0)
-    if actor is .Some(me) { report_self(mut c, me, "auth.logout", "{}") }
+    sign_out(mut c)?
     done_plain("Logout successful")
 }
 

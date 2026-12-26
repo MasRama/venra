@@ -111,6 +111,8 @@ pub struct App {
     pub jobs: Vec<JobType> = [],
     pub migrations: Vec<Migration> = [],
     pub headers: Vec<(str, str)> = [],
+    /// Where visitors who have to sign in are sent, when a feature declares that page.
+    pub sign_in: str = "/sign-in",
     pub problems: Vec<str> = [],
 }
 
@@ -125,6 +127,9 @@ pub fn App.begin(mut a: App, name: str) {
 /// Sets a header of every answer, in place of the framework's own, such as a `Content-Security-Policy`
 /// that lets in a script from elsewhere. An empty value leaves the header out.
 pub fn App.header(mut a: App, name: str, value: str) { a.headers.push((name.clone(), value.clone())) }
+
+/// Sends visitors who have to sign in to `path` instead of `/sign-in`.
+pub fn App.sign_in_page(mut a: App, path: str) { a.sign_in = path.clone() }
 
 /// What the framework answers itself, even where a route such as `/{slug}` would fit.
 priv fn own_paths() -> Vec<str> { ["/health", "/ready", "/venra.js", "/venra.started"] }

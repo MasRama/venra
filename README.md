@@ -70,9 +70,10 @@ A route without an access rule does not compile. A rule that names an undeclared
 | `app.activity` | An action for the activity log, sent with `c.report` |
 | `app.task` | Upkeep on an interval, run by `maintain` |
 | `app.job` | Work after the answer, put in line with `venra.enqueue` and done by `work` |
+| `app.sign_in_page` | Where visitors who have to sign in are sent, `/sign-in` unless you say otherwise |
 | `app.header` | A header of every answer, in place of the framework's own, such as a `Content-Security-Policy`. `c.header` does so for one answer |
 
-`GET` routes run side by side on `WORKERS` tasks (4), each reading the database on its own; other routes run one at a time. `RouteOptions { sensitive, heavy, stream, cross_site, max_body }` adds the strict rate limit, a worker task, a live stream, requests from elsewhere (for an API with keys of its own) or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
+`GET` routes run side by side on `WORKERS` tasks (4), each reading the database on its own; other routes run one at a time. `RouteOptions { sensitive, heavy, stream, cross_site, max_body }` adds the strict rate limit, a worker task, a live stream, requests from elsewhere (for an API with keys of its own) or a larger body. `c.input()` reads and checks the fields of JSON or a plain HTML form; `c.upload(name)` reads a file. After another service such as Google has told who a visitor is, `venra.sign_in_as(mut c, id)` signs the account in.
 
 Before a route runs, the framework has applied rate limits, CSRF, the session, the temporary password rule and the body limit.
 

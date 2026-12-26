@@ -32,9 +32,6 @@ pub fn Ctx.go_to(mut c: Ctx, path: str) -> Answer {
     Answer { status: 303, payload: .Plain { text: "" } }
 }
 
-/// Where visitors who are not signed in are sent, when a feature declares it.
-priv const SIGN_IN_PATH: str = "/sign-in"
-
 /// The page shown for a refusal when the application has none of its own.
 priv fn plain_problem(status: u16, message: str) -> view.Html {
     let m = view.Markup.new()

@@ -10,7 +10,7 @@ pub struct Incoming {
     pub body: Vec<u8> = [],
     pub cookies: str = "",
     pub host: str = "",
-    /// The `X-CSRF-Token` header.
+    /// The `X-CSRF-Token` header, or the field `csrf_token` of a plain form.
     pub csrf: str = "",
     pub request_id: str = "",
     pub forwarded: Option<str> = .None,
@@ -126,8 +126,8 @@ priv fn body_limit(r: Incoming) -> u64 needs { Runtime } {
 priv fn too_large() -> Refusal { refusal(413, "PAYLOAD_TOO_LARGE", "Request body too large") }
 
 /// Pages someone with a temporary password may still use.
-priv fn open_before_password_change(path: str) -> bool {
-    path == "/api/auth/csrf" || path == "/api/auth/me" || path == "/api/auth/change-password" || path == "/api/auth/logout" || path == SIGN_IN_PATH
+priv fn open_before_password_change(path: str) -> bool needs { Runtime } {
+    path == "/api/auth/csrf" || path == "/api/auth/me" || path == "/api/auth/change-password" || path == "/api/auth/logout" || path == Runtime.app().sign_in
 }
 
 /// Every check that comes before the route itself, in order: rate limits, CSRF, temporary password,
@@ -216,13 +216,13 @@ priv fn outgoing_page(status: u16, html: view.Html) -> Outgoing {
 /// Those who have to sign in or choose a password first are sent there.
 priv fn turned_down(r: Incoming, no: Refusal) -> Outgoing needs { Feature, Runtime } {
     if !for_page(r) { return refused(no) }
-    let sign_in = false
-    for route in Runtime.app().routes { if route.path == SIGN_IN_PATH { sign_in = true } }
-    if sign_in && r.path != SIGN_IN_PATH && (no.status == 401 || no.code == "PASSWORD_CHANGE_REQUIRED") {
+    let app = Runtime.app()
+    let sign_in = app.sign_in.clone()
+    if app.routes.any({ route => route.path == sign_in }) && r.path != sign_in && (no.status == 401 || no.code == "PASSWORD_CHANGE_REQUIRED") {
         let m = view.Markup.new()
         m.part(if r.query.len() > 0 { "${r.path}?${r.query}" } else { r.path.clone() })
         let out = plain(303, "")
-        out.headers.push(("Location", "$SIGN_IN_PATH?next=${(move m).html().text()}"))
+        out.headers.push(("Location", "$sign_in?next=${(move m).html().text()}"))
         return out
     }
     let out = problem(no.status, no.message)
