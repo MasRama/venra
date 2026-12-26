@@ -59,7 +59,7 @@ pub struct RouteOptions {
     pub heavy: bool = false,
     /// Answers with `.Stream`: the connection stays open for live updates.
     pub stream: bool = false,
-    /// Answers piece by piece with `c.open` and `c.write`, on a worker task.
+    /// Answers piece by piece with `c.open` and `c.write`, on a task apart from the workers. Up to 32 at once.
     pub pieces: bool = false,
     /// Takes requests without the CSRF token, such as those of an API that checks a key of its own.
     /// Nobody is signed in on such a route, whatever cookies the request has.

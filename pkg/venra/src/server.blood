@@ -233,12 +233,22 @@ priv fn drop_job(move j: Job) {
     done.release()
 }
 
-priv layer HandOver(jobs: std.sync.Channel<Job>): http.WorkerHandler needs { Runtime } {
-    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { hand_over(jobs, meta, mut req) }
+/// Answers in pieces that may be under way at once. They have worker tasks of their own, because one can
+/// take minutes, and pages must not wait for it.
+priv const LONG_ANSWERS: u64 = 32
+
+priv layer HandOver(jobs: std.sync.Channel<Job>, long: std.sync.Channel<Job>, seats: std.sync.Channel<bool>): http.WorkerHandler needs { Runtime } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if !(Runtime.route(meta.route_id.to_u64()) is .Some(route) && route.pieces) { return hand_over(jobs, false, meta, mut req) }
+        if seats.try_send(true) is .Err(_) {
+            let full = refused(refusal(503, "BUSY", "Too many people are waiting for an answer. Try again in a minute."))
+            return .Reply(http.Response.bytes(full.status, full.body).with_content_type(full.kind))
+        }
+        hand_over(long, true, meta, mut req)
+    }
 }
 
-priv fn hand_over(jobs: std.sync.Channel<Job>, meta: http.RequestMeta, mut req: http.Request) -> http.Outcome needs { Runtime } {
-    let pieces = Runtime.route(meta.route_id.to_u64()) is .Some(route) && route.pieces
+priv fn hand_over(jobs: std.sync.Channel<Job>, pieces: bool, meta: http.RequestMeta, mut req: http.Request) -> http.Outcome needs { Runtime } {
     let done: std.sync.Channel<http.Outcome> = std.sync.Channel.new(1)
     let out: http.Outcome = .Abort
     let copy = req.clone()
@@ -274,6 +284,18 @@ priv fn work(jobs: std.sync.Channel<Job>) needs { Feature, Runtime, sql.Db, Conn
     }
 }
 
+/// Works on answers in pieces, and frees a seat after each.
+priv fn work_long(long: std.sync.Channel<Job>, seats: std.sync.Channel<bool>) needs { Feature, Runtime, sql.Db, Connections } {
+    loop {
+        let j = try { long.recv()? } catch { _ => break }
+        let Job { meta, req, done } = move j
+        defer done.release()
+        let _ = done.send(serve_api(meta, req))
+        let _ = seats.try_recv()
+        continue
+    }
+}
+
 /// Every connection the server holds open (10,000) may have one request waiting for a worker.
 priv const MAX_JOBS: u64 = 10_000
 /// Declared lengths are judged by the framework's own checks, which answer in JSON.
@@ -284,11 +306,19 @@ priv fn listen() needs { Feature, Runtime, sql.Db, Connections, http.SseHub, std
     fails { http.WorkerLimitExceeded, std.sys.IoError, http.RouteConflict } {
     let config = Runtime.config()
     let largest = config.max_json_bytes
-    for route in Runtime.app().routes { if route.max_body > largest { largest = route.max_body } }
-    let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: MAX_JOBS }, workers: config.workers })?
+    let long_answers: u64 = 0
+    for route in Runtime.app().routes {
+        if route.max_body > largest { largest = route.max_body }
+        if route.pieces { long_answers = LONG_ANSWERS }
+    }
+    let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: MAX_JOBS }, workers: config.workers + long_answers })?
     defer pool.release()
     let jobs: std.sync.Channel<Job> = std.sync.Channel.new(MAX_JOBS)
     defer jobs.close_drain({ move j => drop_job(move j) })
+    let long: std.sync.Channel<Job> = std.sync.Channel.new(MAX_JOBS)
+    defer long.close_drain({ move j => drop_job(move j) })
+    let seats: std.sync.Channel<bool> = std.sync.Channel.new(LONG_ANSWERS)
+    defer seats.close_drain({ move _s => () })
     let stop: std.sync.Channel<bool> = std.sync.Channel.new(1)
     defer stop.close_drain({ move _s => () })
     let signals = std.sys.Signals.open([.Int, .Term])?
@@ -299,16 +329,17 @@ priv fn listen() needs { Feature, Runtime, sql.Db, Connections, http.SseHub, std
         tasks.push_linear(move upkeep)
         let later: std.tasks.Task<(), std.tasks.NoError> = fork { work_through(stop) }
         tasks.push_linear(move later)
-        let bridge: std.tasks.Task<(), std.tasks.NoError> = fork { provide { HandOver(jobs) } { pool.run() } }
+        let bridge: std.tasks.Task<(), std.tasks.NoError> = fork { provide { HandOver(jobs, long, seats) } { pool.run() } }
         tasks.push_linear(move bridge)
         // The workers come last: Blood 0.0.23 refuses another `fork` after a loop that forks.
-        for _ in 0..config.workers {
-            let t: std.tasks.Task<(), std.tasks.NoError> = fork { work(jobs) }
+        for i in 0..config.workers + long_answers {
+            let t: std.tasks.Task<(), std.tasks.NoError> = fork { if i < config.workers { work(jobs) } else { work_long(long, seats) } }
             tasks.push_linear(move t)
         }
         defer {
             pool.close()
             jobs.close()
+            long.close()
             stop.close()
             for t in move tasks { std.tasks.Task.join_ok<()>(move t) }
         }
