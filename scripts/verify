@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 PATH="$HOME/.blood/bin:$PATH"
 export PATH
+blood pkg fetch
 blood check
 blood test
 tests/new-app.sh

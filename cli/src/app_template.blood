@@ -252,6 +252,7 @@ priv const APP_README: str = r##"# {{title}}
 An application on Venra for Blood. The framework is a dependency in `package.blood`; this folder holds only what is yours.
 
 ```sh
+blood pkg fetch              # after a fresh clone
 blood run app.main -- setup  # database and first administrator
 blood run app.main           # http://localhost:5555
 venra make feature notes      # a table, permissions, routes and tests

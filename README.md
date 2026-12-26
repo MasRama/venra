@@ -14,6 +14,7 @@ You need Linux, Blood 0.0.23, Clang 16 or newer and lld. Build the `venra` comma
 ```sh
 git clone https://github.com/MasRama/venra
 cd venra
+blood pkg fetch
 blood build cli.main.main -o ~/.local/bin/venra
 ```
 
