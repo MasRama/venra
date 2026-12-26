@@ -1,0 +1,56 @@
+namespace cli
+
+priv const MAIN: str = "src/main.blood"
+/// The end of the list of layers in `main`; a new feature goes right above it.
+priv const LAYERS_END: str = "} { venra.run() }"
+
+/// `main` with `layer` added as its last feature, or nothing when the list is not where it was generated.
+pub fn with_layer(main: str, layer: str) -> Option<str> {
+    let out: str = ""
+    let added = false
+    for line in main.lines() {
+        if !added && std.text.trim(line) == LAYERS_END {
+            let indent = line.len() - std.text.trim_start(line).len()
+            out.push("${std.text.repeat(" ", indent + 4)}$layer,\n")
+            added = true
+        }
+        out.push("$line\n")
+    }
+    if added { .Some(out) } else { .None }
+}
+
+/// The date and time as migrations are numbered, down to the millisecond: `20270131093000250`.
+pub fn stamp(at: std.time.Timestamp) -> str {
+    let out: str = ""
+    for c in std.time.format_rfc3339(at).chars() { if c >= 48 && c <= 57 && out.len() < 17 { std.text.push_scalar(mut out, c) } }
+    while out.len() < 17 { out.push("0") }
+    out
+}
+
+/// Adds a feature to the application in the current folder. Nothing that exists is overwritten.
+pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    check_feature_name(name)?
+    if !std.sys.Fs.exists(MAIN)? { fail problem("There is no $MAIN here. Run this in the folder of a Venra application.") }
+    let file = "src/${snake(name)}.blood"
+    let tests = "src/${snake(name)}_tests.blood"
+    for path in [file.clone(), tests.clone()] {
+        if std.sys.Fs.exists(path)? { fail problem("Feature \"$name\" already exists at $path; nothing was overwritten.") }
+    }
+    let main = std.sys.Fs.read_text(MAIN) ?? { fail problem("Cannot read $MAIN.") }
+    let layer = "app.${snake(name)}.${pascal(name)}"
+    let time = stamp(std.sys.Clock.wall())
+    for f in [(file.clone(), FEATURE), (tests.clone(), FEATURE_TESTS)] {
+        let text = std.text.replace(std.text.replace(f.1, "{{name}}", name), "{{title}}", title(name))
+        text = std.text.replace(std.text.replace(text, "{{snake}}", snake(name)), "{{pascal}}", pascal(name))
+        std.sys.Fs.write_atomic(f.0, std.text.replace(text, "{{stamp}}", time))?
+    }
+    say("Created $file\nCreated $tests")
+    match with_layer(main, layer) {
+        .Some(changed) => {
+            std.sys.Fs.write_atomic(MAIN, changed)?
+            say("Added $layer to $MAIN")
+        }
+        .None => { say("Add this line to the layers in $MAIN, after venra.Auth:\n    $layer,") }
+    }
+    0
+}

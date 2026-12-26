@@ -1,0 +1,273 @@
+namespace cli
+
+/// Every file of a new application: its path and its text.
+priv fn app_files() -> Vec<(str, str)> {
+    [
+        ("package.blood", APP_PACKAGE),
+        ("src/main.blood", APP_MAIN),
+        ("web/index.html", APP_PAGE),
+        ("web/style.css", APP_STYLE),
+        ("web/app.js", APP_SCRIPT),
+        (".env.example", APP_ENV),
+        (".gitignore", APP_IGNORE),
+        ("README.md", APP_README),
+    ]
+}
+
+priv const APP_PACKAGE: str = r##"Package {
+    name: "app"
+    version: "0.1.0"
+    src: "src"
+    entry: "app.main"
+    toolchain: "0.0.23"
+    ffi: .Some { value: Ffi {} }
+    deps: [
+        Dep {
+            name: "venra"
+            source: .Git { url: "{{url}}", {{pin}}, path: "pkg/venra" }
+            caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+            allow_ffi: true
+        }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }
+    ]
+}
+"##
+
+priv const APP_MAIN: str = r##"namespace app.main
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let (config, vars) = try { venra.Config.load()? } catch { venra.Trouble { what } => {
+            std.sys.Stdio.eprintln(what)
+            return 1
+        } }
+        try {
+            provide {
+                std.tasks.Tasks = std.tasks.PoolTasks,
+                sql.sqlite.Open(config.db_file, venra.database_options()),
+                http.SseHub.Memory(http.SseHubConfig {}),
+                venra.Runtime.Live(config, vars),
+                venra.Feature.Base,
+                venra.Auth(.Closed),
+            } { venra.run() }
+        } catch {
+            std.sys.IoError { .. } => 1,
+            e => {
+                std.sys.Stdio.eprintln("Cannot open ${config.db_file}: $e")
+                1
+            }
+        }
+    }
+}
+"##
+
+priv const APP_PAGE: str = r##"<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{title}}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>{{title}}</h1>
+
+    <form id="sign-in" hidden>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button>Sign in</button>
+    </form>
+
+    <form id="two-factor" hidden>
+      <label>Code from your authenticator app <input name="code" autocomplete="one-time-code" required></label>
+      <button>Continue</button>
+    </form>
+
+    <form id="new-password" hidden>
+      <p>Choose your own password before you continue.</p>
+      <label>Temporary password <input name="current_password" type="password" autocomplete="current-password" required></label>
+      <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+      <button>Save password</button>
+    </form>
+
+    <section id="home" hidden>
+      <p>Signed in as <strong id="who"></strong></p>
+      <h2>You may</h2>
+      <ul id="permissions"></ul>
+      <button id="sign-out" type="button">Sign out</button>
+    </section>
+
+    <p id="message" role="alert"></p>
+  </main>
+</body>
+</html>
+"##
+
+priv const APP_STYLE: str = r##":root {
+  color-scheme: light dark;
+  --ground: light-dark(#ffffff, #16181b);
+  --ink: light-dark(#1b1d20, #ececec);
+  --muted: light-dark(#5c6166, #a2a7ad);
+  --line: light-dark(#c9ccd0, #44484e);
+  --accent: light-dark(#0b5d4c, #58c2a8);
+  --on-accent: light-dark(#ffffff, #10211d);
+  --wrong: light-dark(#a32619, #ff9d8f);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
+main { width: min(100% - 2.5rem, 24rem); margin: 12vh auto 4rem; }
+h1 { margin: 0 0 2rem; font-size: 1.75rem; line-height: 1.2; }
+h2 { margin: 2rem 0 .5rem; font-size: 1rem; }
+form { display: grid; gap: 1.25rem; }
+form p { margin: 0; }
+label { display: grid; gap: .375rem; font-weight: 500; }
+input, button { min-height: 2.75rem; border-radius: 6px; font: inherit; }
+input { width: 100%; padding: 0 .75rem; border: 1px solid var(--line); background: transparent; color: inherit; }
+button { padding: 0 1.25rem; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+ul { margin: 0 0 2rem; padding-left: 1.25rem; color: var(--muted); }
+strong { overflow-wrap: anywhere; }
+#message { min-height: 1.5rem; color: var(--wrong); }
+"##
+
+priv const APP_SCRIPT: str = r##"const part = (id) => document.getElementById(id);
+
+const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+
+async function call(method, path, body) {
+  if (method !== 'GET' && !cookie('csrf_token')) await fetch('/api/auth/csrf');
+  const res = await fetch(path, {
+    method,
+    headers: { 'X-CSRF-Token': cookie('csrf_token'), ...(body && { 'Content-Type': 'application/json' }) },
+    body: body && JSON.stringify(body),
+  });
+  const answer = await res.json().catch(() => ({ message: 'The server gave no usable answer.' }));
+  if (!res.ok) {
+    const first = Object.values(answer.errors ?? {}).flat()[0];
+    throw Object.assign(new Error(first ?? answer.message), { status: res.status });
+  }
+  return answer.data;
+}
+
+function show(id) {
+  for (const other of ['sign-in', 'two-factor', 'new-password', 'home']) part(other).hidden = other !== id;
+  part(id).querySelector('input')?.focus();
+}
+
+async function refresh() {
+  try {
+    const { user } = await call('GET', '/api/auth/me');
+    if (user.mustChangePassword) return show('new-password');
+    part('who').textContent = user.name;
+    part('permissions').replaceChildren(...user.permissions.map((slug) => {
+      const item = document.createElement('li');
+      item.textContent = slug;
+      return item;
+    }));
+    show('home');
+  } catch (error) {
+    if (error.status !== 401) part('message').textContent = error.message;
+    show('sign-in');
+  }
+}
+
+function onSubmit(id, send) {
+  part(id).addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const button = form.querySelector('button');
+    button.disabled = true;
+    part('message').textContent = '';
+    try {
+      const next = await send(Object.fromEntries(new FormData(form)));
+      form.reset();
+      if (next) show(next); else await refresh();
+    } catch (error) {
+      part('message').textContent = error.message;
+    }
+    button.disabled = false;
+  });
+}
+
+onSubmit('sign-in', async (fields) => (await call('POST', '/api/auth/login', fields)).twoFactorRequired && 'two-factor');
+onSubmit('two-factor', async (fields) => { await call('POST', '/api/auth/two-factor/challenge', fields); });
+onSubmit('new-password', async (fields) => { await call('POST', '/api/auth/change-password', fields); });
+part('sign-out').addEventListener('click', async () => {
+  await call('POST', '/api/auth/logout').catch((error) => { part('message').textContent = error.message; });
+  await refresh();
+});
+
+refresh();
+"##
+
+priv const APP_ENV: str = r##"# Copy to .env for development, or to .env.production beside the program on a server.
+PORT=5555
+# Required in production, with https://
+# APP_URL=http://localhost:5555
+# HOST=127.0.0.1
+
+DB_FILE=database/dev.sqlite3
+# Hours between automatic backups; 0 turns them off (24 in production)
+# DB_BACKUP_INTERVAL_HOURS=0
+# DB_BACKUP_KEEP=7
+# DB_BACKUP_DIR=database/backups
+
+# The first administrator, read by the setup command
+# VENRA_ADMIN_NAME=Admin
+# VENRA_ADMIN_EMAIL=admin@example.com
+# VENRA_ADMIN_PASSWORD=choose-a-password
+
+# trace, debug, info, warn, error or fatal
+LOG_LEVEL=debug
+
+# Set when a reverse proxy such as Caddy or nginx stands in front
+# TRUST_PROXY=true
+# TRUST_PROXY_HOPS=1
+"##
+
+priv const APP_IGNORE: str = r##".blood/
+.env
+.env.production
+/database/
+/storage/
+/{{name}}
+"##
+
+priv const APP_README: str = r##"# {{title}}
+
+An application on Venra for Blood. The framework is a dependency in `package.blood`; this folder holds only what is yours.
+
+```sh
+blood run app.main -- setup  # database and first administrator
+blood run app.main           # http://localhost:5555
+venra make feature notes      # a table, permissions, routes and tests
+blood test
+venra doctor
+```
+
+- `src/main.blood` stacks the features. `venra.Auth(.Closed)` allows no registration; `.Open` does.
+- `src/<feature>.blood` holds one feature. Each route names who may call it.
+- `web/` is the frontend. Replace it with any static build.
+
+## Release
+
+```sh
+blood build app.main -o {{name}}
+```
+
+Copy the program, `web/` and a `.env.production` with `APP_URL` to the server. Run `./{{name}} setup` once with `VENRA_ADMIN_PASSWORD` set, then `./{{name}}`.
+"##

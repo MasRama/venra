@@ -1,0 +1,37 @@
+namespace cli
+
+test "feature names" {
+    assert is_kebab("stock-items2")
+    for bad in ["", "Notes", "2notes", "a--b", "a-", "-a", "a_b", "../x", "a b"] { assert !is_kebab(bad) }
+    assert snake("stock-items") == "stock_items"
+    assert pascal("stock-items") == "StockItems"
+    assert title("stock-items") == "Stock Items"
+}
+
+test "a feature joins the end of the layers" {
+    let main = "provide {\n    venra.Auth(.Closed),\n} { venra.run() }\n"
+    let changed = with_layer(main, "app.notes.Notes") ?? ""
+    assert changed == "provide {\n    venra.Auth(.Closed),\n    app.notes.Notes,\n} { venra.run() }\n"
+    assert with_layer("something else", "app.notes.Notes") is .None
+}
+
+test "the framework address ends in a tag" {
+    let order = read_order(["new", "shop", "--framework", "git@host:me/venra@v1.0.0"], .None)?
+    assert order.url == "git@host:me/venra" && order.version == "v1.0.0"
+    assert read_order(["new", "shop"], .Some("https://host/me/venra@v2"))?.version == "v2"
+    assert read_order(["new", "shop"], .None)?.version == "v$VERSION"
+    assert pin("v1.0.0") == "tag: \"v1.0.0\""
+    assert pin("212b8d0482b332c4cf3a194b155692d28f9e615b") == "rev: \"212b8d0482b332c4cf3a194b155692d28f9e615b\""
+    for bad in ["", "git@host:me/venra", "https://host/me/venra@"] {
+        let refused = false
+        try { let _ = read_order(["new", "shop"], .Some(bad.clone()))? } catch { Problem { .. } => { refused = true } }
+        assert refused
+    }
+}
+
+test "migration numbers keep their length and order" {
+    let whole = stamp(std.time.Timestamp { ns: 1_801_387_800_000_000_000 })
+    let later = stamp(std.time.Timestamp { ns: 1_801_387_800_250_000_000 })
+    assert whole.len() == 17 && later.len() == 17
+    assert whole < later
+}

@@ -1,0 +1,58 @@
+namespace cli
+
+/// Why a command stopped, in words for the person who ran it.
+pub struct Problem { pub what: str }
+
+pub fn problem(what: str) -> Problem { Problem { what: what.clone() } }
+
+/// Whether `name` is lowercase kebab-case and starts with a letter.
+pub fn is_kebab(name: str) -> bool {
+    let b: [u8] = name
+    if b.len == 0 || b.len > 48 || b[0] < 97 || b[0] > 122 || b[b.len - 1] == 45 { return false }
+    for i in 0..b.len {
+        let letter = b[i] >= 97 && b[i] <= 122
+        let digit = b[i] >= 48 && b[i] <= 57
+        if !(letter || digit || b[i] == 45) { return false }
+        if b[i] == 45 && b[i - 1] == 45 { return false }
+    }
+    true
+}
+
+/// `stock-items` as `stock_items`: the file, namespace and table.
+pub fn snake(name: str) -> str { std.text.replace(name, "-", "_") }
+
+priv fn joined_words(name: str, gap: str) -> str {
+    let out: str = ""
+    for word in name.split("-") {
+        if out.len() > 0 { out.push(gap) }
+        let first: view str = word[0..1]
+        let rest: view str = word[1..]
+        out.push(std.text.ascii_upper_str(first.to_owned()))
+        out.push(rest)
+    }
+    out
+}
+
+/// `stock-items` as `StockItems`: the layer.
+pub fn pascal(name: str) -> str { joined_words(name, "") }
+
+/// `stock-items` as `Stock Items`: the text people read.
+pub fn title(name: str) -> str { joined_words(name, " ") }
+
+/// Names the framework, the language or the generated application already use.
+priv const TAKEN: [str; 16] = [
+    "auth", "events", "http", "main", "move", "mut", "venra", "package", "permissions", "roles",
+    "sessions", "sql", "std", "tests", "users", "workspace",
+]
+
+/// Refuses names that cannot become a feature.
+pub fn check_feature_name(name: str) fails { Problem } {
+    if !is_kebab(name) {
+        fail problem("Invalid feature name \"$name\". Use lowercase letters, numbers, and single hyphens; start with a letter.")
+    }
+    for t in TAKEN { if t == name { fail problem("The name \"$name\" is already used by Venra or Blood. Choose another one.") } }
+    if name.ends_with("-tests") || name.ends_with("-spec") { fail problem("Blood reads files called \"${snake(name)}\" as tests. Choose another name.") }
+}
+
+/// Prints one line for the person at the terminal.
+pub fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }

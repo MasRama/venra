@@ -1,0 +1,53 @@
+namespace cli.main
+
+priv const HELP: str = """
+Usage: venra <command>
+
+  new <folder> [--framework <git address>@<tag or commit>]
+      Start an application on this release of the framework, or on the one you
+      name. VENRA_FRAMEWORK can hold the address instead.
+  make feature <name>
+      Add a feature with a table, permissions, routes and tests.
+  doctor
+      Check the code, the settings and the database.
+  version
+      Show the version.
+"""
+
+priv bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+
+priv fn perform(args: Vec<str>) -> u8 needs { Machine } fails { cli.Problem, std.sys.IoError } {
+    let first = args.get_cloned(0) ?? "help"
+    match first {
+        "new" => cli.create_app(cli.read_order(args, std.sys.Env.var_non_empty("VENRA_FRAMEWORK"))?)?,
+        "make" => {
+            if args.len() != 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name>") }
+            cli.create_feature(args[2])?
+        }
+        "doctor" => cli.examine()?,
+        "version" | "--version" => {
+            cli.say(cli.VERSION)
+            0
+        }
+        "help" | "--help" | "-h" => {
+            cli.say(std.text.trim(HELP))
+            0
+        }
+        _ => fail cli.problem("Unknown command \"$first\".\n\n${std.text.trim(HELP)}"),
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try { perform(std.os.args())? } catch {
+            cli.Problem { what } => {
+                std.sys.Stdio.eprintln(what)
+                1
+            }
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("Cannot use \"$path\": $kind")
+                1
+            }
+        }
+    }
+}

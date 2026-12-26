@@ -1,0 +1,96 @@
+namespace cli
+
+/// The framework release this command was built with; new applications start from it.
+pub const VERSION: str = "0.1.0" // x-release-please-version
+priv const HOME: str = "https://github.com/MasRama/venra"
+
+/// What `venra new` was asked for.
+pub struct Order { pub folder: str, pub url: str, pub version: str }
+
+priv fn part(text: str, from: u64, to: u64) -> str {
+    let kept: view str = text[from..to]
+    kept.to_owned()
+}
+
+priv const NO_FRAMEWORK: str = "Usage: venra new <folder> --framework <git address>@<tag or commit>"
+
+/// Reads the words after `venra new`. `usual` is the framework address used when none is given.
+pub fn read_order(args: Vec<str>, usual: Option<str>) -> Order fails { Problem } {
+    let folder: str = ""
+    let address = usual.clone() ?? "$HOME@v$VERSION"
+    let i: u64 = 1
+    while i < args.len() {
+        let word = args[i].clone()
+        if word == "--framework" {
+            address = args.get_cloned(i + 1) ?? { fail problem(NO_FRAMEWORK) }
+            i = i + 2
+            continue
+        }
+        if word.starts_with("-") || folder.len() > 0 { fail problem("Cannot use \"$word\" here. $NO_FRAMEWORK") }
+        folder = word
+        i = i + 1
+    }
+    if folder.len() == 0 { fail problem("Name the folder: venra new <folder>") }
+    // An address such as git@host:owner/repo has an @ of its own, before the last slash.
+    let slash = std.text.rfind(address, "/") ?? 0
+    let at = std.text.rfind(address, "@") ?? 0
+    if at <= slash || at + 1 == address.len() { fail problem(NO_FRAMEWORK) }
+    if address.contains("\"") || address.contains("$") { fail problem("Invalid framework address \"$address\".") }
+    Order { folder, url: part(address, 0, at), version: part(address, at + 1, address.len()) }
+}
+
+priv fn last_part(path: str) -> str {
+    let clean = std.text.strip_suffix(path, "/") ?? path.clone()
+    let parts = clean.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// Runs a program in `folder` with its output shown; returns whether it succeeded.
+priv fn succeeds(program: str, args: Vec<str>, folder: str) -> bool needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let c = std.sys.command(program)
+    c.args = args.clone()
+    c.cwd = folder.clone()
+    c.stdout = .Inherit
+    c.stderr = .Inherit
+    try { std.sys.Process.run(c)?.status == .Code { code: 0 } } catch {
+        std.sys.Nonzero { .. } => false,
+        std.sys.IoError { kind, path } => {
+            if kind == .NotFound { fail problem("Cannot find \"$program\". Install it and put it on PATH.") }
+            fail std.sys.IoError { kind, path }
+        }
+    }
+}
+
+/// How `package.blood` names a version: a full commit id, or else a tag.
+pub fn pin(version: str) -> str {
+    let commit = version.len() == 40
+    for c in version.chars() { if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { commit = false } }
+    if commit { "rev: \"$version\"" } else { "tag: \"$version\"" }
+}
+
+/// Writes a new application and locks its dependencies.
+pub fn create_app(order: Order) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let name = last_part(order.folder)
+    if !is_kebab(name) {
+        fail problem("Invalid application name \"$name\". Use lowercase letters, numbers, and single hyphens; start with a letter.")
+    }
+    if std.sys.Fs.exists(order.folder)? { fail problem("\"${order.folder}\" already exists; nothing was overwritten.") }
+    for f in app_files() {
+        let path = "${order.folder}/${f.0}"
+        std.sys.Fs.make_dir_all(part(path, 0, std.text.rfind(path, "/") ?? 0))?
+        let text = std.text.replace(std.text.replace(f.1, "{{name}}", name), "{{title}}", title(name))
+        std.sys.Fs.write_atomic(path, std.text.replace(std.text.replace(text, "{{url}}", order.url), "{{pin}}", pin(order.version)))?
+    }
+    say("Created ${order.folder}. Fetching the framework...")
+    if !succeeds("blood", ["pkg", "lock"], order.folder)? {
+        fail problem("The files are in ${order.folder}, but the framework could not be fetched. Correct package.blood, then run blood pkg lock there.")
+    }
+    say("""
+Next:
+  cd ${order.folder}
+  venra make feature notes
+  blood run app.main -- setup
+  blood run app.main
+""")
+    0
+}

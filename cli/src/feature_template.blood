@@ -1,0 +1,127 @@
+namespace cli
+
+priv const FEATURE: str = r##"namespace app.{{snake}}
+
+priv const CHANGED: str = "{{name}}.changed"
+
+@derive(sql.Row)
+priv struct Item { id: str, title: str, created_at: i64 }
+
+priv fn declare(mut app: venra.App) {
+    app.begin("{{name}}")
+    // Never edit a migration that has been released; add a new one below it.
+    app.migration("{{stamp}}_create_{{snake}}.sql", r#"CREATE TABLE "{{snake}}" (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);"#)
+    app.permission("{{name}}", "view", "View {{title}}")
+    app.permission("{{name}}", "manage", "Manage {{title}}")
+    app.activity("{{name}}.created", "{{title}}: created", .Create)
+    app.activity("{{name}}.deleted", "{{title}}: deleted", .Delete)
+    app.topic(CHANGED, .Some(.Permission { slug: "{{name}}.view" }))
+    app.get("/api/{{name}}", "list", .Permission { slug: "{{name}}.view" })
+    app.post("/api/{{name}}", "create", .Permission { slug: "{{name}}.manage" })
+    app.delete("/api/{{name}}/{id}", "delete", .Permission { slug: "{{name}}.manage" })
+}
+
+priv fn item_json(item: Item) -> str {
+    let j = venra.Json.object()
+    j.text("id", item.id)
+    j.text("title", item.title)
+    j.int("createdAt", item.created_at)
+    (move j).done()
+}
+
+priv fn list(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { sql.Error } {
+    let page = c.count("page", 1, 1_000_000)
+    let limit = c.count("limit", 20, 100)
+    let items = sql"SELECT id, title, created_at FROM \"{{snake}}\" ORDER BY created_at DESC, id DESC LIMIT $limit OFFSET ${(page - 1) * limit}".query_as<Item>()?
+    let total = sql"SELECT count(*) FROM \"{{snake}}\"".scalar<i64>()?
+    let all = venra.Json.list()
+    for item in items { all.item(item_json(item)) }
+    let j = venra.Json.object()
+    j.raw("items", (move all).done())
+    j.int("total", total)
+    venra.done("OK", (move j).done())
+}
+
+/// Tells the activity log and the browsers that are watching.
+priv fn changed(mut c: venra.Ctx, me: venra.Actor, action: str, item: Item) needs { venra.Runtime, sql.Db } fails { venra.Trouble, sql.Error } {
+    c.report(venra.Activity {
+        action: action.clone(),
+        resource: "{{name}}",
+        actor: .Some(me.id.clone()),
+        target: .Some(item.id.clone()),
+        label: .Some(item.title.clone()),
+    })
+    venra.publish(CHANGED)?
+}
+
+priv fn create(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let title = form.text("title", venra.TextRule { min: 1, min_message: "Title is required", max: 200, label: "Title" })
+    form.check()?
+    let item = Item { id: venra.new_id()?, title, created_at: venra.Runtime.now() }
+    let _ = sql"INSERT INTO \"{{snake}}\" (id, title, created_at) VALUES (${item.id}, ${item.title}, ${item.created_at})".exec()?
+    changed(mut c, me, "{{name}}.created", item)?
+    venra.done_with(201, "Created", item_json(item))
+}
+
+priv fn delete(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let .Some(item) = sql"SELECT id, title, created_at FROM \"{{snake}}\" WHERE id = $id".query_opt<Item>()? else { fail venra.missing("Not found") }
+    let _ = sql"DELETE FROM \"{{snake}}\" WHERE id = $id".exec()?
+    changed(mut c, me, "{{name}}.deleted", item)?
+    venra.done_plain("Deleted")
+}
+
+pub layer {{pascal}}: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "{{name}}" { return venra.Feature.handle(mut c)? }
+        match c.route {
+            "list" => list(c)?,
+            "create" => create(mut c)?,
+            _ => delete(mut c)?,
+        }
+    }
+    ..
+}
+"##
+
+priv const FEATURE_TESTS: str = r##"namespace app.{{snake}}
+
+test "{{name}} can be created, listed and deleted by those who may" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        {{pascal}},
+    } {
+        venra.try_out()?
+        let reader = venra.account_with("Reader", ["{{name}}.view"])?
+        let editor = venra.account_with("Editor", ["{{name}}.view", "{{name}}.manage"])?
+        let first = "{\"title\":\"First\"}"
+
+        assert venra.visitor().get("/api/{{name}}")?.status == 401
+        assert reader.send(.Post, "/api/{{name}}", first)?.status == 403
+        assert editor.send(.Post, "/api/{{name}}", "{}")?.status == 422
+        assert editor.send(.Post, "/api/{{name}}", first)?.status == 201
+        assert reader.get("/api/{{name}}")?.body_text()?.contains("First")
+
+        let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
+        assert reader.send(.Delete, "/api/{{name}}/$id")?.status == 403
+        assert editor.send(.Delete, "/api/{{name}}/$id")?.status == 200
+        assert reader.get("/api/{{name}}")?.body_text()?.contains("\"total\":0")
+    }
+}
+"##
