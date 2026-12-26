@@ -1,0 +1,265 @@
+namespace venra
+
+/// The shape a text field must have beyond its length.
+@derive(Copy, Eq)
+pub enum Pattern { Any, Email, Slug, SixDigits, Uuid }
+
+/// Rules for a text field. Lengths count UTF-16 units, as browsers do.
+pub struct TextRule {
+    pub min: u64 = 0,
+    pub min_message: str = "",
+    pub max: u64 = std.u64.MAX,
+    /// Left empty, the message states the limit.
+    pub max_message: str = "",
+    pub trim: bool = true,
+    pub pattern: Pattern = .Any,
+    pub pattern_message: str = "",
+    /// Named in the message when the text holds control characters; empty skips that check.
+    pub label: str = "",
+    pub lowercase: bool = false,
+}
+
+/// A field that may be left out, cleared with `null`, or set.
+pub enum Change { Keep, Clear, Set { value: str } }
+
+/// Reads and checks a request's fields, collecting every problem before refusing.
+pub struct Input { priv body: std.json.Value, priv errors: Vec<FieldError>, priv unusable: bool, priv mistyped: bool = false }
+
+priv fn empty_object() -> std.json.Value { std.json.Value.parse("{}") ?? .Null }
+
+priv fn kind_name(v: std.json.Value) -> str {
+    match v.kind() {
+        .Null => "null",
+        .Bool => "boolean",
+        .Number => "number",
+        .Str => "string",
+        .Array => "array",
+        .Object => "object",
+    }
+}
+
+/// Reads a JSON body. A body that is not JSON counts as an empty object.
+pub fn Input.from_json(bytes: [u8]) -> Input {
+    let body = try { std.json.Value.parse_bytes(bytes)? } catch { _ => empty_object() }
+    if body.is_object() { return Input { body: move body, errors: [], unusable: false } }
+    let input = Input { body: empty_object(), errors: [], unusable: true }
+    input.reject("_root", "Invalid input: expected object, received ${kind_name(body)}")
+    input
+}
+
+/// Records a problem with `field`.
+pub fn Input.reject(mut i: Input, field: str, message: str) {
+    for e in mut i.errors {
+        if e.field == field {
+            e.messages.push(message.clone())
+            return
+        }
+    }
+    i.errors.push(FieldError { field: field.clone(), messages: [message.clone()] })
+}
+
+/// An empty form, for checking values that do not come from the body, such as a query.
+pub fn Input.blank() -> Input { Input { body: empty_object(), errors: [], unusable: false } }
+
+/// What kind of value the body holds under `name`: `string`, `number`, `null` and so on, or `undefined`.
+pub fn Input.kind(i: Input, name: str) -> str {
+    match i.body.get_view(name) { .Some(v) => kind_name(v), .None => "undefined" }
+}
+
+/// Whether the body has a member called `name`.
+pub fn Input.has(i: Input, name: str) -> bool { i.body.get_view(name) is .Some(_) }
+
+priv fn check_text(mut i: Input, field: str, raw: str, rule: TextRule) -> str {
+    let value = if rule.trim { trimmed(raw) } else { raw.clone() }
+    let n = text_length(value)
+    if n < rule.min { i.reject(field, rule.min_message) }
+    if n > rule.max {
+        if rule.max_message.len() > 0 { i.reject(field, rule.max_message) }
+        else { i.reject(field, "Too big: expected string to have <=${rule.max} characters") }
+    }
+    if !matches_pattern(value, rule.pattern) { i.reject(field, rule.pattern_message) }
+    if rule.label.len() > 0 && has_control(value) {
+        i.reject(field, "${rule.label} must not contain control characters")
+    }
+    if rule.lowercase { std.text.lower(value) } else { value }
+}
+
+priv fn wanted(mut i: Input, field: str, kind: str, got: str) {
+    i.mistyped = true
+    if !i.unusable { i.reject(field, "Invalid input: expected $kind, received $got") }
+}
+
+/// A text field that must be present. Returns `""` when it was refused.
+pub fn Input.text(mut i: Input, name: str, rule: TextRule) -> str {
+    i.maybe_text(name, rule) ?? {
+        if !i.has(name) { wanted(mut i, name, "string", "undefined") }
+        ""
+    }
+}
+
+/// A text field that may be left out.
+pub fn Input.maybe_text(mut i: Input, name: str, rule: TextRule) -> Option<str> {
+    let raw: str = ""
+    let got: str = ""
+    match i.body.get_view(name) {
+        .None => { return .None }
+        .Some(v) => {
+            match v.as_str() {
+                .Some(s) => { raw = s }
+                .None => { got = kind_name(v) }
+            }
+        }
+    }
+    if got.len() > 0 {
+        wanted(mut i, name, "string", got)
+        return .None
+    }
+    .Some(check_text(mut i, name, raw, rule))
+}
+
+/// A text field that may be left out or set to `null`.
+pub fn Input.change(mut i: Input, name: str, rule: TextRule) -> Change {
+    if i.body.get_view(name) is .Some(v) && v.is_null() { return .Clear }
+    match i.maybe_text(name, rule) {
+        .Some(value) => .Set { value },
+        .None => .Keep,
+    }
+}
+
+/// Rules for a list of texts.
+pub struct ListRule {
+    /// Refuses empty items with this message.
+    pub item_message: str = "",
+    pub item_pattern: Pattern = .Any,
+    pub min_message: str = "",
+    pub max: u64 = std.u64.MAX,
+}
+
+/// A list of texts that may be left out. A `min_message` makes an empty list a problem.
+pub fn Input.maybe_texts(mut i: Input, name: str, rule: ListRule) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let problems: Vec<(str, str)> = []
+    let count: u64 = 0
+    let got: str = ""
+    match i.body.get_view(name) {
+        .None => { return .None }
+        .Some(v) => {
+            if v.is_array() {
+                count = v.len()
+                for at in 0..count {
+                    let .Some(item) = v.at_view(at) else { continue }
+                    match item.as_str() {
+                        .Some(s) => {
+                            let bad = s.len() == 0 && rule.item_pattern == .Any && rule.item_message.len() > 0
+                            if bad || !matches_pattern(s, rule.item_pattern) { problems.push(("$name.$at", rule.item_message.clone())) }
+                            out.push(s)
+                        }
+                        .None => { problems.push(("$name.$at", "Invalid input: expected string, received ${kind_name(item)}")) }
+                    }
+                }
+            } else { got = kind_name(v) }
+        }
+    }
+    if got.len() > 0 {
+        wanted(mut i, name, "array", got)
+        return .None
+    }
+    for p in problems { i.reject(p.0, p.1) }
+    if count == 0 && rule.min_message.len() > 0 { i.reject(name, rule.min_message) }
+    if count > rule.max { i.reject(name, "Too big: expected array to have <=${rule.max} items") }
+    .Some(out)
+}
+
+/// A list of texts that must be present.
+pub fn Input.texts(mut i: Input, name: str, rule: ListRule) -> Vec<str> {
+    i.maybe_texts(name, rule) ?? {
+        if !i.has(name) { wanted(mut i, name, "array", "undefined") }
+        []
+    }
+}
+
+priv const MAX_SAFE: f64 = 9007199254740991.0
+
+/// A whole number of 1 or more that must be present, such as a revision.
+pub fn Input.positive(mut i: Input, name: str) -> i64 {
+    let number: Option<f64> = .None
+    let got: str = "undefined"
+    if i.body.get_view(name) is .Some(v) {
+        got = kind_name(v)
+        if v.is_number() { number = v.as_f64() }
+    }
+    let .Some(x) = number else {
+        wanted(mut i, name, "number", got)
+        return 0
+    }
+    if x > MAX_SAFE { i.reject(name, "Too big: expected int to be <=9007199254740991"); return 0 }
+    if x != x.trunc() {
+        i.mistyped = true
+        i.reject(name, "Invalid input: expected int, received number")
+        return 0
+    }
+    if x <= 0.0 { i.reject(name, "Too small: expected number to be >0"); return 0 }
+    x.to_i64()
+}
+
+/// Reads a whole number from query text. Absent text is not a problem and gives `None`.
+pub fn Input.whole(mut i: Input, name: str, raw: Option<str>, low: i64, high: i64 = 9_007_199_254_740_991) -> Option<i64> {
+    let .Some(given) = raw else { return .None }
+    let text = trimmed(given)
+    let x = if text.len() == 0 { 0.0 } else {
+        std.num.parse_f64(text) ?? {
+            i.reject(name, "Invalid input: expected number, received NaN")
+            return .None
+        }
+    }
+    if x != x.trunc() {
+        i.reject(name, "Invalid input: expected int, received number")
+        return .None
+    }
+    if x < low.to_f64() {
+        i.reject(name, "Too small: expected number to be >=$low")
+        return .None
+    }
+    if x > high.to_f64() {
+        i.reject(name, "Too big: expected number to be <=$high")
+        return .None
+    }
+    .Some(x.to_i64())
+}
+
+/// Checks text that does not come from the body, such as a query value, under the field `name`.
+pub fn Input.given(mut i: Input, name: str, raw: Option<str>, rule: TextRule) -> Option<str> {
+    match raw { .Some(text) => .Some(check_text(mut i, name, text, rule)), .None => .None }
+}
+
+/// Refuses with 422 when any field had a problem.
+pub fn Input.check(mut i: Input) fails { Refusal } {
+    if i.errors.len() == 0 { return }
+    fail Refusal {
+        status: 422,
+        code: "VALIDATION_ERROR",
+        message: "Validation failed",
+        errors: std.mem.take(mut i.errors),
+    }
+}
+
+/// Refuses the whole form with `message` when `ok` is false. Skipped while a field is missing or of
+/// the wrong type, because the form cannot be judged yet.
+pub fn Input.require(mut i: Input, ok: bool, message: str) {
+    if !ok && !i.mistyped && !i.unusable { i.reject("_root", message) }
+}
+
+/// The rule for a person's name.
+pub fn name_rule() -> TextRule {
+    TextRule { min: 2, min_message: "Name must be at least 2 characters", max: 100, label: "Name" }
+}
+
+/// The rule for an email address, stored in lowercase.
+pub fn email_rule() -> TextRule {
+    TextRule { pattern: .Email, pattern_message: "Invalid email format", label: "Email", lowercase: true }
+}
+
+/// The rule for choosing a password.
+pub fn new_password_rule() -> TextRule {
+    TextRule { min: 8, min_message: "Password must be at least 8 characters", max: 100, trim: false }
+}

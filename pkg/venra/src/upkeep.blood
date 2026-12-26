@@ -1,0 +1,137 @@
+namespace venra
+
+priv const HOUR_MS: i64 = 3_600_000
+
+priv struct Due { task: Task, at: i64 }
+
+priv fn run_task(task: Task) -> Option<str> needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Clock } fails { Trouble, sql.Error, std.sys.IoError } {
+    if task.feature != "database" { return Feature.maintain(task.feature, task.name)? }
+    scheduled_backup()?
+}
+
+priv fn task_failed(task: Task, what: str) needs { Runtime } {
+    Runtime.log(50, "Maintenance failed", "{\"feature\":${quoted(task.feature)},\"task\":${quoted(task.name)},\"error\":${quoted(what)}}")
+}
+
+priv fn run_and_log(task: Task) needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Clock } {
+    try {
+        if run_task(task)? is .Some(facts) {
+            let more: view str = if facts.len() > 2 { facts[1..] } else { "}" }
+            let comma = if facts.len() > 2 { "," } else { "" }
+            Runtime.log(30, "Maintenance ran", "{\"feature\":${quoted(task.feature)},\"task\":${quoted(task.name)}$comma$more")
+        }
+    } catch {
+        Trouble { what } => task_failed(task, what),
+        std.sys.IoError { path, .. } => task_failed(task, "Cannot use \"$path\""),
+        e => task_failed(task, "$e"),
+    }
+}
+
+priv fn watch_live() needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    sweep_streams()?
+    for room in Runtime.expire_editors() { publish(room)? }
+}
+
+/// Runs the declared tasks at start and on their intervals, and keeps live streams tidy, until `stop` closes.
+priv fn look_after(stop: std.sync.Channel<bool>) needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Clock } {
+    let config = Runtime.config()
+    let plan: Vec<Due> = []
+    if config.backup_hours > 0 { plan.push(Due { task: Task { feature: "database", name: "backup", every_ms: HOUR_MS }, at: 0 }) }
+    for t in Runtime.app().tasks { plan.push(Due { task: t.clone(), at: 0 }) }
+    loop {
+        let now = Runtime.now()
+        for due in mut plan {
+            if now < due.at { continue }
+            run_and_log(due.task)
+            due.at = now + due.task.every_ms
+        }
+        try { watch_live()? } catch {
+            Trouble { what } => Runtime.log(50, "Live updates failed", "{\"error\":${quoted(what)}}"),
+            e => Runtime.log(50, "Live updates failed", "{\"error\":${quoted("$e")}}"),
+        }
+        if stop.recv_timeout(1_000_000_000) is .Err(.Closed) { break }
+    }
+}
+
+/// `2026-11-13T08:00:00.000Z` as `20261113T080000000Z`, which sorts by time and suits a file name.
+priv fn file_stamp(ms: i64) -> str {
+    let full = std.time.format_rfc3339(std.time.Timestamp { ns: ms / 1000 * 1_000_000_000 })
+    let out: str = ""
+    for c in full[0..19].chars() { if c != 45 && c != 58 { std.text.push_scalar(mut out, c) } }
+    let part = "${ms % 1000 + 1000}"
+    "$out${part[1..]}Z"
+}
+
+/// What SQLite answers when the log is folded into the file.
+@derive(sql.Row)
+priv struct Checkpoint { busy: i64, log: i64, checkpointed: i64 }
+
+/// Copies the database to `<dir>/<prefix>-<time>.sqlite3` while the application keeps running.
+/// The copy takes its final name once it is whole.
+pub fn write_backup(dir: str, prefix: str) -> str needs { Runtime, sql.Db, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let source = Runtime.config().db_file
+    std.sys.Fs.make_dir_all(dir)?
+    let name = "$prefix-${file_stamp(Runtime.now())}.sqlite3"
+    let partial = "$dir/$name.partial"
+    copy_database(source, partial)?
+    // Folds the copied write-ahead log into the copy, so one file is the whole backup.
+    provide { sql.sqlite.Open(partial, sql.sqlite.OpenOptions {}) } {
+        let _ = sql"PRAGMA wal_checkpoint(TRUNCATE)".query_opt<Checkpoint>()?
+    }
+    std.sys.Fs.remove("$partial-wal") ?? ()
+    std.sys.Fs.remove("$partial-shm") ?? ()
+    std.sys.Fs.rename(partial, "$dir/$name")?
+    name
+}
+
+/// Holding a write transaction keeps the file and its log still while both are copied.
+priv fn copy_database(source: str, target: str) needs { sql.Db, std.sys.Fs } fails { sql.Error, std.sys.IoError } {
+    let copied = sql.tx_write(|mut _tx: sql.Tx| -> bool {
+        try {
+            let _ = std.sys.Fs.copy_file_with(source, target, std.sys.CopyOptions {})?
+            if std.sys.Fs.exists("$source-wal")? { let _ = std.sys.Fs.copy_file_with("$source-wal", "$target-wal", std.sys.CopyOptions {})? }
+            true
+        } catch { _ => false }
+    })?
+    if !copied { let _ = std.sys.Fs.copy_file_with(source, target, std.sys.CopyOptions {})? }
+}
+
+/// Scheduled backups in `dir`, oldest first.
+priv fn scheduled_backups(dir: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.starts_with("auto-") && entry.name.ends_with(".sqlite3") { names.push(entry.name.clone()) }
+    }
+    names.sort_by_key({ n => n.clone() })
+    names
+}
+
+/// Writes a backup when the newest one is old enough, then drops all but the newest few.
+priv fn scheduled_backup() -> Option<str> needs { Runtime, sql.Db, std.sys.Fs, std.sys.Clock } fails { sql.Error, std.sys.IoError } {
+    let config = Runtime.config()
+    let dir = config.backup_dir
+    std.sys.Fs.make_dir_all(dir)?
+    // A crash can leave a copy that was never finished.
+    for entry in std.sys.Fs.list(dir)? {
+        if entry.name.starts_with("auto-") && entry.name.contains(".partial") { std.sys.Fs.remove("$dir/${entry.name}") ?? () }
+    }
+    let before = scheduled_backups(dir)?
+    let now = Runtime.now()
+    if before.len() > 0 {
+        let newest = before[before.len() - 1]
+        if newest <= "auto-${file_stamp(now)}.sqlite3" && newest > "auto-${file_stamp(now - config.backup_hours * HOUR_MS)}.sqlite3" { return .None }
+    }
+    let file = write_backup(dir, "auto")?
+    let removed: Vec<str> = []
+    let all = scheduled_backups(dir)?
+    if all.len() > config.backup_keep {
+        for i in 0..all.len() - config.backup_keep {
+            std.sys.Fs.remove("$dir/${all[i]}")?
+            removed.push(all[i].clone())
+        }
+    }
+    let j = Json.object()
+    j.text("file", file)
+    if removed.len() > 0 { j.texts("removed", removed) }
+    .Some((move j).done())
+}

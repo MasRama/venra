@@ -1,0 +1,70 @@
+namespace venra
+
+/// Milliseconds between checks that a listener is still signed in.
+priv const RECHECK_MS: i64 = 25_000
+priv const MAX_STREAMS_PER_USER: u64 = 10
+priv const MAX_STREAMS: u64 = 10_000
+/// Bytes a slow listener may fall behind before it is dropped.
+priv const STREAM_QUEUE: u64 = 65_536
+
+/// Tells listeners who meet the topic's rule that something changed.
+pub fn publish(topic: str) needs { Runtime, sql.Db } fails { sql.Error, Trouble } { publish_to(topic, [])? }
+
+/// As `publish`, and the accounts in `affected` hear it whatever their role.
+pub fn publish_to(topic: str, affected: [str]) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let .Some(t) = Runtime.topic(topic) else { fail trouble("Live topic \"$topic\" was not declared") }
+    if affected.len > 0 && !t.affected { fail trouble("Live topic \"$topic\" does not reach affected accounts") }
+    for l in Runtime.listeners() {
+        if l.ending is .Some(_) { continue }
+        let hears = includes(affected, l.user) || match t.access {
+            .Some(rule) => meets(l.user, rule, "")?,
+            .None => false,
+        }
+        if hears { let _ = Runtime.send(l.conn, topic, topic) }
+    }
+}
+
+priv fn end_if_signed_out(l: Listener) needs { Runtime, sql.Db } fails { sql.Error } {
+    if l.ending is .Some(_) { return }
+    let now = Runtime.now()
+    Runtime.mark_checked(l.conn, now)
+    if find_actor(l.session)? is .Some(a) && a.id == l.user { return }
+    let _ = Runtime.send(l.conn, "stream.ended", "stream.ended")
+    Runtime.mark_ending(l.conn, now)
+}
+
+/// Ends the streams of accounts that no longer have the session they opened them with.
+pub fn recheck_streams(users: [str]) needs { Runtime, sql.Db } fails { sql.Error } {
+    for l in Runtime.listeners() {
+        if includes(users, l.user) { end_if_signed_out(l)? }
+    }
+}
+
+/// Upkeep for streams: rechecks sessions that are due and closes streams that were told to end.
+priv fn sweep_streams() needs { Runtime, sql.Db } fails { sql.Error } {
+    let now = Runtime.now()
+    for l in Runtime.listeners() {
+        match l.ending {
+            // The browser closes its side on `stream.ended`. For a client that does not, an event
+            // larger than the queue makes the server drop the connection.
+            .Some(at) => if now - at >= 2_000 { let _ = Runtime.send(l.conn, "stream.ended", std.text.repeat("-", STREAM_QUEUE + 1)) },
+            .None => if now - l.checked >= RECHECK_MS { end_if_signed_out(l)? },
+        }
+    }
+}
+
+/// Makes room for one more stream, dropping the account's oldest ones past the limit.
+priv fn admit_stream(user: str) needs { Runtime } fails { Refusal } {
+    let all = Runtime.listeners()
+    let own = all.filter({ l => l.user == user && l.ending is .None })
+    let now = Runtime.now()
+    if own.len() >= MAX_STREAMS_PER_USER {
+        for i in 0..own.len() - MAX_STREAMS_PER_USER + 1 { Runtime.mark_ending(own[i].conn, now - 60_000) }
+    }
+    if all.len() >= MAX_STREAMS { fail refusal(503, "STREAM_CAPACITY", "Too many live connections") }
+}
+
+priv fn includes(items: [str], wanted: str) -> bool {
+    for item in items { if item == wanted { return true } }
+    false
+}

@@ -1,0 +1,66 @@
+namespace venra
+
+/// Messages for one field of a refused form.
+pub struct FieldError { pub field: str, pub messages: Vec<str> }
+
+/// Why a request was turned down. The visitor gets `message` and the stable `code` as JSON.
+pub struct Refusal {
+    pub status: u16,
+    pub code: str,
+    pub message: str,
+    pub errors: Vec<FieldError> = [],
+    /// Current record, already JSON, when someone else saved first.
+    pub current: Option<str> = .None,
+    pub retry_after: Option<u64> = .None,
+}
+
+/// A refusal with a status, a stable code and a message for the visitor.
+pub fn refusal(status: u16, code: str, message: str) -> Refusal {
+    Refusal { status, code: code.clone(), message: message.clone() }
+}
+
+/// 404 with the code `NOT_FOUND`.
+pub fn missing(message: str) -> Refusal { refusal(404, "NOT_FOUND", message) }
+
+/// 401: nobody is signed in.
+pub fn unauthorized() -> Refusal { refusal(401, "UNAUTHORIZED", "Unauthorized") }
+
+/// 403: signed in, but not allowed.
+pub fn forbidden() -> Refusal { refusal(403, "FORBIDDEN", "Forbidden") }
+
+/// 422 naming one field.
+pub fn invalid(field: str, move messages: Vec<str>) -> Refusal {
+    Refusal {
+        status: 422,
+        code: "VALIDATION_ERROR",
+        message: "Validation failed",
+        errors: [FieldError { field: field.clone(), messages: move messages }],
+    }
+}
+
+/// 409: the record changed after the form was opened. `current` is the saved record as JSON.
+pub fn stale(message: str, move current: str) -> Refusal {
+    Refusal { status: 409, code: "STALE_REVISION", message: message.clone(), current: .Some(move current) }
+}
+
+/// The JSON the visitor receives.
+pub fn Refusal.body(r: Refusal) -> str {
+    let j = Json.object()
+    j.bool("success", false)
+    j.text("message", r.message)
+    j.text("code", r.code)
+    if r.errors.len() > 0 {
+        let fields = Json.object()
+        for e in r.errors { fields.texts(e.field, e.messages) }
+        j.raw("errors", (move fields).done())
+    }
+    if r.current is .Some(c) { j.raw("current", c) }
+    (move j).done()
+}
+
+/// Something the application cannot answer for, such as a broken setup. Visitors see a plain 500.
+@derive(std.Show)
+pub struct Trouble { pub what: str }
+
+/// Stops with a message for the log.
+pub fn trouble(what: str) -> Trouble { Trouble { what: what.clone() } }

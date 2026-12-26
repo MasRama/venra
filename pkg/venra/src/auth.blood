@@ -1,0 +1,285 @@
+namespace venra
+
+priv const SESSION_COOKIE: str = "auth_id"
+
+/// Whether visitors may create their own account.
+pub enum Registration {
+    /// No registration page or route.
+    Closed,
+    /// Anyone may register; new accounts have no role.
+    Open,
+    /// Anyone may register and receives this role.
+    WithRole { slug: str },
+}
+
+priv fn report_as(mut c: Ctx, id: str, name: str, action: str, metadata: str) {
+    c.report(Activity {
+        action: action.clone(),
+        resource: "auth",
+        actor: .Some(id.clone()),
+        target: .Some(id.clone()),
+        label: .Some(name.clone()),
+        metadata: metadata.clone(),
+    })
+}
+
+priv fn report_self(mut c: Ctx, me: Actor, action: str, metadata: str) { report_as(mut c, me.id, me.name, action, metadata) }
+
+priv fn set_session(mut c: Ctx, session: str) needs { Runtime } {
+    c.set_cookie(SESSION_COOKIE, session, "/", (SESSION_MS / 1000).to_u64())
+}
+
+/// Replaces any current session with a new one and reports the sign-in.
+priv fn sign_in(mut c: Ctx, user: StoredUser, facts: str) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    end_session(c.cookie(SESSION_COOKIE) ?? "")?
+    set_session(mut c, start_session(user.id, c.ip, c.user_agent)?)
+    Runtime.log(30, "Auth: login_success", "{\"userId\":${quoted(user.id)}}")
+    report_as(mut c, user.id, user.name, "auth.login", facts)
+}
+
+priv fn register(mut c: Ctx, role: str) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let form = c.input()
+    let name = form.text("name", name_rule())
+    let email = form.text("email", email_rule())
+    let password = form.text("password", new_password_rule())
+    form.check()?
+    let hash = hash_password(password)?
+    let roles: Option<Vec<str>> = .None
+    if role.len() > 0 {
+        let .Some(id) = sql"SELECT id FROM roles WHERE slug = $role".scalar_opt<str>()? else { fail trouble("Registration role \"$role\" does not exist") }
+        roles = .Some([id])
+    }
+    let .Some(user) = create_account(name, email, hash, roles)? else { fail duplicate_email() }
+    set_session(mut c, start_session(user.id, c.ip, c.user_agent)?)
+    Runtime.log(30, "Auth: registration_success", "{\"userId\":${quoted(user.id)}}")
+    report_as(mut c, user.id, user.name, "auth.registered", "{}")
+    let j = Json.object()
+    j.text("id", user.id)
+    j.text("name", user.name)
+    j.text("email", user.email)
+    j.maybe_text("avatar", user.avatar)
+    done_with(201, "Registration successful", "{\"user\":${(move j).done()}}")
+}
+
+/// 409: another account uses the email.
+pub fn duplicate_email() -> Refusal { refusal(409, "DUPLICATE_EMAIL", "Email already in use") }
+
+priv fn round_up(ms: i64, unit: i64) -> i64 {
+    let n = (ms + unit - 1) / unit
+    if n < 1 { 1 } else { n }
+}
+
+priv fn login_locked(ms: i64) -> Refusal {
+    let r = refusal(429, "LOGIN_LOCKED", "Too many attempts. Try again in ${round_up(ms, 60_000)} minutes.")
+    r.retry_after = .Some(round_up(ms, 1000).to_u64())
+    r
+}
+
+priv fn login(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let form = c.input()
+    let email = form.text("email", email_rule())
+    let password = form.text("password", TextRule { min: 1, min_message: "Password is required", trim: false })
+    form.check()?
+    let wait = Runtime.locked_for(email, c.ip)
+    if wait > 0 {
+        Runtime.log(40, "Security: login_blocked_locked", "{\"email\":${quoted(email)}}")
+        fail login_locked(wait)
+    }
+    let found = user_by_email(email)?
+    let stored: Option<str> = match found { .Some(u) => .Some(u.password.clone()), .None => .None }
+    let correct = password_matches(password, stored)
+    let .Some(user) = found else { fail wrong_login(email, c.ip) }
+    if !correct { fail wrong_login(email, c.ip) }
+    Runtime.login_passed(email)
+    if begin_challenge(mut c, user.id)? {
+        Runtime.log(30, "Auth: login_two_factor_required", "{\"userId\":${quoted(user.id)}}")
+        return done("Two-factor code required", "{\"twoFactorRequired\":true}")
+    }
+    sign_in(mut c, user, "{}")?
+    done("Login successful", "{\"twoFactorRequired\":false}")
+}
+
+priv fn wrong_login(email: str, ip: str) -> Refusal needs { Runtime } {
+    let lock = Runtime.login_failed(email, ip)
+    Runtime.log(40, "Security: login_failed", "{\"email\":${quoted(email)}}")
+    if lock > 0 { login_locked(lock) } else { refusal(401, "INVALID_CREDENTIALS", "Invalid email or password") }
+}
+
+priv fn change_password(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let current = form.text("current_password", TextRule { min: 1, min_message: "Current password is required", trim: false })
+    let next = form.text("new_password", new_password_rule())
+    form.check()?
+    let stored = sql"SELECT password FROM users WHERE id = ${me.id}".scalar_opt<str>()?
+    if stored is .None { fail missing("User not found") }
+    if !password_matches(current, stored) { fail refusal(400, "INVALID_PASSWORD", "Current password is incorrect") }
+    let hash = hash_password(next)?
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"UPDATE users SET password = $hash, must_change_password = 0, updated_at = $now WHERE id = ${me.id}")?
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = ${me.id}")?
+    })?
+    set_session(mut c, start_session(me.id, c.ip, c.user_agent)?)
+    Runtime.log(30, "Auth: password_changed", "{\"userId\":${quoted(me.id)}}")
+    report_self(mut c, me, "auth.password-changed", "{}")
+    done_plain("Password updated")
+}
+
+priv fn current_user(mut c: Ctx) -> Answer needs { sql.Db } fails { Refusal, sql.Error } {
+    let me = c.me()?
+    let j = Json.object()
+    j.text("id", me.id)
+    j.text("name", me.name)
+    j.text("email", me.email)
+    j.maybe_text("avatar", me.avatar)
+    j.texts("roles", roles_of(me.id)?)
+    j.texts("permissions", permissions_of(me.id)?)
+    j.bool("mustChangePassword", me.must_change_password)
+    done("OK", "{\"user\":${(move j).done()}}")
+}
+
+priv fn logout(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Trouble, sql.Error } {
+    let session = c.cookie(SESSION_COOKIE) ?? ""
+    let actor = find_actor(session)?
+    end_session(session)?
+    c.set_cookie(SESSION_COOKIE, "", "/", 0)
+    if actor is .Some(me) { report_self(mut c, me, "auth.logout", "{}") }
+    done_plain("Logout successful")
+}
+
+@derive(sql.Row)
+priv struct SessionRow {
+    id: str,
+    handle: str,
+    user_agent: Option<str>,
+    ip_address: Option<str>,
+    created_at: i64,
+    last_seen_at: Option<i64>,
+}
+
+priv fn active_sessions(user: str) -> Vec<SessionRow> needs { Runtime, sql.Db } fails { sql.Error } {
+    let now = Runtime.now()
+    sql"SELECT id, handle, user_agent, ip_address, created_at, last_seen_at FROM sessions WHERE user_id = $user AND expires_at > $now ORDER BY COALESCE(last_seen_at, created_at) DESC, created_at DESC".query_as<SessionRow>()?
+}
+
+priv fn list_sessions(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, sql.Error } {
+    let me = c.me()?
+    let list = Json.list()
+    for s in active_sessions(me.id)? {
+        let j = Json.object()
+        j.text("id", s.handle)
+        j.maybe_text("userAgent", s.user_agent)
+        j.maybe_text("ipAddress", s.ip_address)
+        j.int("createdAt", s.created_at)
+        j.maybe_int("lastSeenAt", s.last_seen_at)
+        j.bool("current", s.id == me.session)
+        list.item((move j).done())
+    }
+    done("OK", "{\"sessions\":${(move list).done()}}")
+}
+
+priv fn revoke_others(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let n = sql"DELETE FROM sessions WHERE user_id = ${me.id} AND id <> ${me.session}".exec()?
+    sessions_changed([me.id.clone()])?
+    if n > 0 { report_self(mut c, me, "auth.sessions-revoked", "{\"revoked\":$n}") }
+    done("Other sessions signed out", "{\"revoked\":$n}")
+}
+
+priv fn revoke_session(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let handle = c.param(0)
+    let found: Option<str> = .None
+    for s in active_sessions(me.id)? { if s.handle == handle { found = .Some(s.id.clone()) } }
+    let .Some(id) = found else { fail missing("Session not found") }
+    if id == me.session { fail refusal(409, "CURRENT_SESSION", "Use sign out to end the current session") }
+    let _ = sql"DELETE FROM sessions WHERE id = $id".exec()?
+    sessions_changed([me.id.clone()])?
+    report_self(mut c, me, "auth.session-revoked", "{}")
+    done("Session signed out", "{\"revoked\":1}")
+}
+
+priv fn declare_auth(mut app: App, registration: Registration) {
+    let guess = RouteOptions { sensitive: true, heavy: true }
+    let sensitive = RouteOptions { sensitive: true }
+    app.begin("auth")
+    for m in auth_migrations() { app.migration(m.0, m.1) }
+    app.get("/api/auth/csrf", "csrf", .Public)
+    if !(registration is .Closed) { app.post("/api/auth/register", "register", .Public, guess) }
+    if registration is .WithRole { slug } && slug == ADMIN_ROLE {
+        app.problems.push("Registration cannot grant \"$slug\": every visitor would become an administrator.")
+    }
+    app.post("/api/auth/login", "login", .Public, guess)
+    app.post("/api/auth/logout", "logout", .Public, sensitive)
+    app.post("/api/auth/change-password", "change-password", .SignedIn, guess)
+    app.get("/api/auth/me", "me", .SignedIn)
+    app.get("/api/auth/sessions", "sessions", .SignedIn)
+    app.post("/api/auth/sessions/revoke-others", "revoke-others", .SignedIn)
+    app.delete("/api/auth/sessions/{id}", "revoke", .SignedIn)
+    app.get("/api/auth/two-factor", "two-factor", .SignedIn, sensitive)
+    app.post("/api/auth/two-factor/challenge", "challenge", .Public, sensitive)
+    app.post("/api/auth/two-factor/setup", "two-factor-setup", .SignedIn, guess)
+    app.post("/api/auth/two-factor/enable", "two-factor-enable", .SignedIn, sensitive)
+    app.post("/api/auth/two-factor/disable", "two-factor-disable", .SignedIn, guess)
+    app.post("/api/auth/two-factor/recovery-codes", "recovery-codes", .SignedIn, guess)
+    app.get("/api/events", "events", .SignedIn)
+    app.topic("auth.account-changed", .None, true)
+    app.topic("auth.sessions-changed", .None, true)
+    app.task("expired-sessions", 3_600_000)
+    app.activity("auth.registered", "Account registered", .Create)
+    app.activity("auth.login", "Signed in", .Access)
+    app.activity("auth.logout", "Signed out", .Access)
+    app.activity("auth.password-changed", "Password changed", .Access)
+    app.activity("auth.session-revoked", "Session signed out", .Access)
+    app.activity("auth.sessions-revoked", "Other sessions signed out", .Access)
+    app.activity("auth.two-factor-enabled", "Two-factor turned on", .Access)
+    app.activity("auth.two-factor-disabled", "Two-factor turned off", .Access)
+    app.activity("auth.recovery-codes-regenerated", "Recovery codes regenerated", .Access)
+}
+
+priv fn answer_auth(mut c: Ctx, registration: Registration) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    match c.route {
+        "csrf" => done("CSRF token issued", "{\"csrfToken\":${quoted(c.csrf)}}"),
+        "register" => register(mut c, match registration { .WithRole { slug } => slug.clone(), _ => "" })?,
+        "login" => login(mut c)?,
+        "logout" => logout(mut c)?,
+        "change-password" => change_password(mut c)?,
+        "me" => current_user(mut c)?,
+        "sessions" => list_sessions(mut c)?,
+        "revoke-others" => revoke_others(mut c)?,
+        "revoke" => revoke_session(mut c)?,
+        "two-factor" => two_factor_status(mut c)?,
+        "challenge" => answer_challenge(mut c)?,
+        "two-factor-setup" => setup_two_factor(mut c)?,
+        "two-factor-enable" => enable_two_factor(mut c)?,
+        "two-factor-disable" => disable_two_factor(mut c)?,
+        "recovery-codes" => renew_recovery_codes(mut c)?,
+        "events" => {
+            admit_stream(c.me()?.id)?
+            Answer { status: 200, payload: .Stream }
+        }
+        _ => fail trouble("Unknown auth route ${c.route}"),
+    }
+}
+
+/// Accounts, sessions, two-factor sign-in, roles and live updates. Every application needs it.
+pub layer Auth(registration: Registration): Feature needs { Feature, Runtime, sql.Db } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        declare_auth(mut app, registration)
+        declare_roles(mut app)
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature == "auth" { return answer_auth(mut c, registration)? }
+        if c.feature == "roles" { return answer_roles(mut c)? }
+        Feature.handle(mut c)?
+    }
+    fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error } {
+        if feature != "auth" { return Feature.maintain(feature, task)? }
+        let now = Runtime.now()
+        let n = sql"DELETE FROM sessions WHERE expires_at <= $now".exec()? + sql"DELETE FROM two_factor_challenges WHERE expires_at <= $now".exec()?
+        if n > 0 { .Some("{\"removed\":$n}") } else { .None }
+    }
+    ..
+}

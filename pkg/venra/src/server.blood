@@ -1,0 +1,250 @@
+namespace venra
+
+/// Bodies up to this size are read before the checks run; larger ones wait for them.
+priv const EARLY_CHECK: u64 = 65_536
+
+priv fn header_of(req: http.Request, name: str) -> str { req.header(name) ?? "" }
+
+priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { Runtime, Connections } {
+    let route: Option<Route> = if meta.route_id == http.NO_ROUTE { .None } else { Runtime.route(meta.route_id.to_u64()) }
+    let params: Vec<str> = []
+    if route is .Some(_) {
+        for i in 0u64..16u64 {
+            let .Some(p) = req.param(i) else { break }
+            params.push(p)
+        }
+    }
+    Incoming {
+        route,
+        method: req.method(),
+        path: std.bytes.to_str(req.path()) ?? "",
+        query: std.bytes.to_str(req.query()) ?? "",
+        params,
+        body: req.body_bytes().to_vec(),
+        cookies: header_of(req, "cookie"),
+        csrf: header_of(req, "x-csrf-token"),
+        request_id: header_of(req, "x-request-id"),
+        forwarded: req.header("x-forwarded-for"),
+        test_ip: req.header("x-test-ip"),
+        user_agent: req.header("user-agent"),
+        content_type: header_of(req, "content-type"),
+        accepts_gzip: header_of(req, "accept-encoding").contains("gzip"),
+        ip: Connections.address(meta.conn_id.raw()),
+        started: Runtime.now(),
+    }
+}
+
+/// Compresses the answer when the browser takes it and it is worth it.
+priv fn pack(r: Incoming, mut out: Outgoing) {
+    if !r.accepts_gzip || out.body.len() <= GZIP_FROM || !compressible(out.kind) { return }
+    for h in out.headers { if h.0 == "Content-Encoding" { return } }
+    out.body = std.compress.gzip.compress(out.body)
+    out.headers.push(("Content-Encoding", "gzip"))
+    out.headers.push(("Vary", "Accept-Encoding"))
+}
+
+/// Every header of the answer: the framework's, the checks' and the feature's.
+priv fn all_headers(pass: Pass, out: Outgoing) -> Vec<(str, str)> needs { Runtime } {
+    let all = security_headers(Runtime.config().production())
+    all.push(("X-Request-Id", pass.request_id.clone()))
+    for h in pass.headers { all.push(h.clone()) }
+    for h in out.headers { all.push(h.clone()) }
+    all
+}
+
+priv fn to_response(r: Incoming, pass: Pass, mut out: Outgoing) -> http.Response needs { Runtime } {
+    pack(r, mut out)
+    let res = http.Response.bytes(out.status, std.mem.take(mut out.body)).with_content_type(out.kind)
+    for h in all_headers(pass, out) { res = res.with_added_header(h.0, h.1) }
+    log_request(r, pass, out.status)
+    res
+}
+
+priv fn open_stream(meta: http.RequestMeta, r: Incoming, pass: Pass, out: Outgoing, who: Actor) -> http.Outcome needs { Runtime } {
+    let head = http.ResponseHead { status: 200 }
+    for h in all_headers(pass, out) { head.headers.append(h.0, h.1) ?? () }
+    head.headers.set("X-Accel-Buffering", "no") ?? ()
+    Runtime.listen(meta.conn_id, who.id, who.session)
+    let _ = Runtime.send(meta.conn_id, "stream.ready", "stream.ready")
+    log_request(r, pass, 200)
+    .Sse { head, config: http.SseConfig { max_queue_bytes: STREAM_QUEUE, heartbeat_ms: 25_000, write_timeout_ms: 30_000 } }
+}
+
+/// Takes an API request from its checks to its answer.
+priv fn serve_api(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Feature, Runtime, sql.Db, Connections } {
+    let r = incoming(meta, req)
+    let pass = match Connections.take(meta.conn_id.raw()) {
+        .Some(early) => early,
+        .None => pass_for(r, r.body.len()),
+    }
+    let out = answer_api(r, pass)
+    if out.stream is .Some(who) { return open_stream(meta, r, pass, out, who) }
+    .Reply(to_response(r, pass, mut out))
+}
+
+/// Whether every migration is in place.
+priv fn database_ready() -> bool needs { Runtime, sql.Db } {
+    let app = Runtime.app()
+    try {
+        let n = outstanding(app.migrations)?
+        if n > 0 { Runtime.log(40, "Database not ready", "{\"outstanding\":$n}") }
+        n == 0
+    } catch {
+        e => {
+            Runtime.log(40, "Database not ready", "{\"error\":${quoted("$e")}}")
+            false
+        }
+    }
+}
+
+priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Runtime, sql.Db, Connections, std.sys.Fs } {
+    let r = incoming(meta, req)
+    let pass = match Connections.take(meta.conn_id.raw()) {
+        .Some(early) => early,
+        .None => pass_for(r, 0),
+    }
+    let out = if r.path == "/health" && !changes_state(r.method) {
+        outgoing_json(200, "{\"status\":\"ok\"}")
+    } else if r.path == "/ready" && !changes_state(r.method) {
+        if database_ready() { outgoing_json(200, "{\"status\":\"ok\"}") } else { outgoing_json(503, "{\"status\":\"error\"}") }
+    } else {
+        serve_page(site, r)
+    }
+    .Reply(to_response(r, pass, mut out))
+}
+
+priv fn large(req: http.Request) -> bool {
+    let head = req.head()
+    head.chunked || head.content_length > EARLY_CHECK
+}
+
+/// Runs the checks before a large body is read, so a refused upload costs nothing.
+priv fn check_early(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict needs { Runtime, sql.Db, Connections } {
+    let r = incoming(meta, req)
+    let pass = pass_for(r, req.head().content_length)
+    if pass.refused is .Some(no) {
+        let out = if no.status == 500 { broken(r, pass, no.message) } else { refused(no) }
+        return .Reply(to_response(r, pass, mut out))
+    }
+    Connections.keep(meta.conn_id.raw(), pass)
+    .Proceed
+}
+
+priv fn add_routes(mut b: http.RouterBuilder) needs { Runtime } fails { http.RouteConflict } {
+    let app = Runtime.app()
+    // Tests have no worker tasks.
+    let workers = Runtime.config().mode != .Test
+    for i in 0..app.routes.len() {
+        let route = app.routes[i]
+        let plan: http.BodyPlan = if route.heavy && workers { .Worker {} } else { .Buffer {} }
+        b.add_with_plan(route.method, route.path, i.to_u32(), plan)?
+    }
+}
+
+/// Answers HTTP: the declared routes, health checks and the frontend.
+pub layer Web(settings: Config): http.Exchange needs { Feature, Runtime, sql.Db, Connections, std.sys.Fs } fails { std.sys.IoError } {
+    let site: Site = Site.open(settings)?
+
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } { add_routes(mut b)? }
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let _ = Connections.take(meta.conn_id.raw())
+        if !large(req) { return .Proceed }
+        check_early(meta, req)
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let path = std.bytes.to_str(req.path()) ?? ""
+        if is_api(path) { serve_api(meta, req) } else { serve_other(site, meta, req) }
+    }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Runtime.unlisten(meta.conn_id) }
+}
+
+/// A heavy request on its way to a worker task.
+priv struct Job {
+    meta: http.RequestMeta,
+    req: http.Request,
+    done: std.sync.Sink<http.Outcome>,
+}
+
+priv fn drop_job(move j: Job) {
+    let Job { meta: _, req: _, done } = move j
+    done.release()
+}
+
+priv layer HandOver(jobs: std.sync.Channel<Job>): http.WorkerHandler {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { hand_over(jobs, meta, mut req) }
+}
+
+priv fn hand_over(jobs: std.sync.Channel<Job>, meta: http.RequestMeta, mut req: http.Request) -> http.Outcome {
+    let done: std.sync.Channel<http.Outcome> = std.sync.Channel.new(1)
+    let out: http.Outcome = .Abort
+    let copy = req.clone()
+    match jobs.send(Job { meta, req: move copy, done: done.sink() }) {
+        .Ok(_) => { out = done.recv() ?? .Abort }
+        .Err(.Full { item }) => { drop_job(move item) }
+        .Err(.Closed { item }) => { drop_job(move item) }
+    }
+    done.close_drain({ move _o => () })
+    out
+}
+
+priv fn work(jobs: std.sync.Channel<Job>) needs { Feature, Runtime, sql.Db, Connections } {
+    loop {
+        let j = try { jobs.recv()? } catch { _ => break }
+        let Job { meta, req, done } = move j
+        defer done.release()
+        let _ = done.send(serve_api(meta, req))
+        continue
+    }
+}
+
+priv const MAX_JOBS: u64 = 64
+/// Declared lengths are judged by the framework's own checks, which answer in JSON.
+priv const ANY_LENGTH: u64 = 1_099_511_627_776
+
+/// Serves until the process is told to stop.
+priv fn listen() needs { Feature, Runtime, sql.Db, Connections, http.SseHub, std.tasks.Tasks, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals }
+    fails { http.WorkerLimitExceeded, std.sys.IoError, http.RouteConflict } {
+    let config = Runtime.config()
+    let largest = config.max_json_bytes
+    for route in Runtime.app().routes { if route.max_body > largest { largest = route.max_body } }
+    let pool = http.WorkerPool.new(http.WorkerConfig { offload: http.OffloadOptions { max_in_flight: MAX_JOBS }, workers: config.workers })?
+    defer pool.release()
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.new(MAX_JOBS)
+    defer jobs.close_drain({ move j => drop_job(move j) })
+    let stop: std.sync.Channel<bool> = std.sync.Channel.new(1)
+    defer stop.close_drain({ move _s => () })
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer signals.close() ?? ()
+    scope {
+        let tasks: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        let upkeep: std.tasks.Task<(), std.tasks.NoError> = fork { look_after(stop) }
+        tasks.push_linear(move upkeep)
+        let bridge: std.tasks.Task<(), std.tasks.NoError> = fork { provide { HandOver(jobs) } { pool.run() } }
+        tasks.push_linear(move bridge)
+        // The workers come last: Blood 0.0.23 refuses another `fork` after a loop that forks.
+        for _ in 0..config.workers {
+            let t: std.tasks.Task<(), std.tasks.NoError> = fork { work(jobs) }
+            tasks.push_linear(move t)
+        }
+        defer {
+            pool.close()
+            jobs.close()
+            stop.close()
+            for t in move tasks { std.tasks.Task.join_ok<()>(move t) }
+        }
+        provide { http.WorkerLane.FromPool(pool), http.PipeLane.None, http.Ticker.None, Web(config) } {
+            let (server, handle) = http.BoundServer.bind(http.ServerConfig {
+                addr: config.address,
+                port: config.port,
+                config: http.Config { max_body: ANY_LENGTH, max_chunked_wire: largest + EARLY_CHECK },
+            })?
+            defer handle.release()
+            let j = Json.object()
+            j.text("appUrl", config.app_url)
+            j.int("port", config.port.to_i64())
+            Runtime.log(30, "Browser/API: ${config.app_url}", (move j).done())
+            server.run_on_signals(signals)?
+        }
+        Runtime.log(30, "Shutting down", "{}")
+    }
+}

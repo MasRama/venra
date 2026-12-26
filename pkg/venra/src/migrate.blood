@@ -1,0 +1,131 @@
+namespace venra
+
+/// Splits a script into statements. Text in quotes and comments never ends one, and neither do the
+/// statements inside a `CREATE TRIGGER ... BEGIN ... END`.
+pub fn statements(script: str) -> Vec<str> {
+    let src: [u8] = script
+    let n = src.len
+    let out: Vec<str> = []
+    let current: Vec<u8> = []
+    let words: Vec<str> = []
+    let word: str = ""
+    let i: u64 = 0
+    while i < n {
+        let b = src[i]
+        if b == 45 && i + 1 < n && src[i + 1] == 45 {
+            while i < n && src[i] != 10 { i = i + 1 }
+            continue
+        }
+        if b == 39 || b == 34 {
+            current.push(b)
+            i = i + 1
+            while i < n && src[i] != b {
+                current.push(src[i])
+                i = i + 1
+            }
+            if i < n { current.push(b) }
+            i = i + 1
+            continue
+        }
+        if is_alnum(b) || b == 95 {
+            std.text.push_byte(mut word, std.text.ascii_upper(b))
+        } else if word.len() > 0 {
+            words.push(word)
+            word = ""
+        }
+        if b == 59 {
+            let trigger = words.contains("TRIGGER") && words.len() > 0 && words[0] == "CREATE"
+            if !trigger || words[words.len() - 1] == "END" {
+                push_statement(mut out, current)
+                current = []
+                words = []
+                i = i + 1
+                continue
+            }
+        }
+        current.push(b)
+        i = i + 1
+    }
+    push_statement(mut out, current)
+    out
+}
+
+priv fn push_statement(mut out: Vec<str>, bytes: Vec<u8>) {
+    let text = trimmed(bytes.to_str() ?? "")
+    if text.len() > 0 { out.push(text) }
+}
+
+@derive(sql.Row)
+priv struct Applied { id: str, name: str, checksum: str }
+
+/// What a migration run did.
+pub struct MigrationReport { pub applied: Vec<str>, pub skipped: u64 }
+
+priv fn checksum(sql_text: str) -> str { std.enc.hex_32(std.crypto.sha256(sql_text)) }
+
+priv fn applied_migrations() -> Vec<Applied> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, checksum FROM _venra_migrations ORDER BY id".query_as<Applied>()?
+}
+
+/// Refuses a database whose history differs from the application's.
+priv fn check_history(known: [Migration], done: [Applied]) fails { Trouble } {
+    for d in done {
+        let found = false
+        for m in known {
+            if m.id != d.id { continue }
+            found = true
+            if m.name != d.name || checksum(m.sql) != d.checksum {
+                fail trouble("Migration \"${d.name}\" was changed after it was applied. Add a new migration instead.")
+            }
+        }
+        if !found { fail trouble("The database has migration \"${d.name}\", which the application no longer contains.") }
+    }
+}
+
+priv fn apply(m: Migration) needs { sql.Db, Runtime } fails { sql.Error } {
+    let start = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        for s in statements(m.sql) { let _ = tx.exec(sql.unsafe_raw(s))? }
+        let now = Runtime.now()
+        let _ = tx.exec(sql"INSERT INTO _venra_migrations (id, name, checksum, applied_at, duration_ms) VALUES (${m.id}, ${m.name}, ${checksum(m.sql)}, $now, ${now - start})")?
+    })?
+}
+
+/// Applies every migration the database does not have yet, each in its own transaction.
+pub fn migrate(known: [Migration]) -> MigrationReport needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    sql.exec_script("""
+        CREATE TABLE IF NOT EXISTS _venra_migrations (
+          id TEXT PRIMARY KEY NOT NULL,
+          name TEXT NOT NULL UNIQUE,
+          checksum TEXT NOT NULL,
+          applied_at INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL
+        );
+        """)?
+    let done = applied_migrations()?
+    check_history(known, done)?
+    let report = MigrationReport { applied: [], skipped: 0 }
+    for m in known {
+        let known_already = false
+        for d in done { if d.id == m.id { known_already = true } }
+        if known_already {
+            report.skipped = report.skipped + 1
+            continue
+        }
+        try { apply(m)? } catch { e => fail trouble("Migration \"${m.name}\" failed: $e") }
+        report.applied.push(m.name.clone())
+    }
+    report
+}
+
+/// Migrations the database is missing. Fails when the database cannot be read.
+pub fn outstanding(known: [Migration]) -> u64 needs { sql.Db } fails { sql.Error } {
+    let done = applied_migrations()?
+    let missing_count: u64 = 0
+    for m in known {
+        let same = false
+        for d in done { if d.id == m.id && d.checksum == checksum(m.sql) { same = true } }
+        if !same { missing_count = missing_count + 1 }
+    }
+    missing_count
+}

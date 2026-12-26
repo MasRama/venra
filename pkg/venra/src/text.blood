@@ -1,0 +1,122 @@
+namespace venra
+
+/// Whether `c` is white space to a browser's `trim`.
+priv fn is_blank(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
+/// `text` without the white space a browser's `trim` removes.
+pub fn trimmed(text: str) -> str {
+    let kept: str = ""
+    let pending: str = ""
+    for c in text.chars() {
+        if is_blank(c) {
+            if kept.len() > 0 { std.text.push_scalar(mut pending, c) }
+        } else {
+            if pending.len() > 0 {
+                kept.push(pending)
+                pending = ""
+            }
+            std.text.push_scalar(mut kept, c)
+        }
+    }
+    kept
+}
+
+/// Length in UTF-16 units, the way JavaScript counts text.
+pub fn text_length(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { n = n + if c > 0xFFFF { 2 } else { 1 } }
+    n
+}
+
+/// Whether `text` holds an ASCII control character.
+pub fn has_control(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes { if b <= 31 || b == 127 { return true } }
+    false
+}
+
+priv fn is_alnum(b: u8) -> bool { std.text.is_ascii_alnum(b) }
+
+/// Whether `text` is lowercase words joined with hyphens, starting with a letter.
+pub fn is_segment(text: str) -> bool {
+    let bytes: [u8] = text
+    if bytes.len == 0 || !std.text.is_ascii_lower(bytes[0]) { return false }
+    is_slug(text)
+}
+
+priv fn is_slug(text: str) -> bool {
+    if text.len() == 0 { return false }
+    let bytes: [u8] = text
+    for b in bytes {
+        if !(std.text.is_ascii_lower(b) || std.text.is_ascii_digit(b) || b == 45) { return false }
+    }
+    true
+}
+
+priv fn is_six_digits(text: str) -> bool {
+    if text.len() != 6 { return false }
+    let bytes: [u8] = text
+    for b in bytes { if !std.text.is_ascii_digit(b) { return false } }
+    true
+}
+
+priv fn is_email(text: str) -> bool {
+    let b: [u8] = text
+    let n = b.len
+    let at: u64 = n
+    for i in 0..n { if b[i] == 64 { at = i } }
+    if at == n || at == 0 { return false }
+    for i in 0..at {
+        let c = b[i]
+        let dot = c == 46
+        if !(is_alnum(c) || c == 95 || c == 39 || c == 43 || c == 45 || dot) { return false }
+        if dot && (i == 0 || i + 1 == at || b[i + 1] == 46) { return false }
+    }
+    if b[at - 1] == 39 { return false }
+    // Domain: labels start with a letter or digit, and the last one is two or more letters.
+    let label = at + 1
+    let labels: u64 = 0
+    for i in at + 1..n + 1 {
+        if i < n && b[i] != 46 {
+            if !(is_alnum(b[i]) || b[i] == 45) { return false }
+            if i == label && b[i] == 45 { return false }
+        } else {
+            if i == label { return false }
+            labels = labels + 1
+            if i == n {
+                if n - label < 2 { return false }
+                for k in label..n { if !std.text.is_ascii_alpha(b[k]) { return false } }
+            }
+            label = i + 1
+        }
+    }
+    labels >= 2
+}
+
+priv fn is_uuid(text: str) -> bool {
+    let b: [u8] = text
+    if b.len != 36 { return false }
+    for i in 0u64..36u64 {
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b[i] != 45 { return false }
+        } else if !std.text.is_ascii_hexdigit(b[i]) { return false }
+    }
+    let lower = std.text.ascii_lower_str(text)
+    if lower == "00000000-0000-0000-0000-000000000000" || lower == "ffffffff-ffff-ffff-ffff-ffffffffffff" { return true }
+    let v = b[14]
+    let r = std.text.ascii_lower(b[19])
+    v >= 49 && v <= 56 && (r == 56 || r == 57 || r == 97 || r == 98)
+}
+
+priv fn matches_pattern(text: str, pattern: Pattern) -> bool {
+    match pattern {
+        .Any => true,
+        .Email => is_email(text),
+        .Slug => is_slug(text),
+        .SixDigits => is_six_digits(text),
+        .Uuid => is_uuid(text),
+    }
+}

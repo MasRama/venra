@@ -1,0 +1,77 @@
+namespace venra
+
+/// Builds a JSON object or list one member at a time, in the order written.
+pub struct Json { priv out: str, priv first: bool, priv close: str }
+
+/// Starts an object.
+pub fn Json.object() -> Json { Json { out: "{", first: true, close: "}" } }
+
+/// Starts a list.
+pub fn Json.list() -> Json { Json { out: "[", first: true, close: "]" } }
+
+/// `text` as a JSON string, quotes included.
+pub fn quoted(text: str) -> str { std.json.encode<str>(text) }
+
+priv fn separate(mut j: Json) {
+    if j.first { j.first = false } else { j.out.push(",") }
+}
+
+priv fn member(mut j: Json, key: str) {
+    separate(mut j)
+    j.out.push(quoted(key))
+    j.out.push(":")
+}
+
+/// Adds a member whose value is already JSON.
+pub fn Json.raw(mut j: Json, key: str, value: str) {
+    member(mut j, key)
+    j.out.push(value)
+}
+
+/// Adds a text member.
+pub fn Json.text(mut j: Json, key: str, value: str) { j.raw(key, quoted(value)) }
+
+/// Adds a text member, or `null`.
+pub fn Json.maybe_text(mut j: Json, key: str, value: Option<str>) {
+    match value {
+        .Some(v) => { j.text(key, v) }
+        .None => { j.raw(key, "null") }
+    }
+}
+
+/// Adds a whole number member.
+pub fn Json.int(mut j: Json, key: str, value: i64) { j.raw(key, "$value") }
+
+/// Adds a whole number member, or `null`.
+pub fn Json.maybe_int(mut j: Json, key: str, value: Option<i64>) {
+    match value {
+        .Some(v) => { j.int(key, v) }
+        .None => { j.raw(key, "null") }
+    }
+}
+
+/// Adds a boolean member.
+pub fn Json.bool(mut j: Json, key: str, value: bool) { j.raw(key, if value { "true" } else { "false" }) }
+
+/// Adds a list of texts as a member.
+pub fn Json.texts(mut j: Json, key: str, values: [str]) { j.raw(key, text_list(values)) }
+
+/// Adds an item, already JSON, to a list.
+pub fn Json.item(mut j: Json, value: str) {
+    separate(mut j)
+    j.out.push(value)
+}
+
+/// The finished JSON text.
+pub fn Json.done(move j: Json) -> str {
+    let Json { out, first: _, close } = move j
+    out.push(close)
+    out
+}
+
+/// `values` as a JSON list of strings.
+pub fn text_list(values: [str]) -> str {
+    let list = Json.list()
+    for v in values { list.item(quoted(v)) }
+    (move list).done()
+}

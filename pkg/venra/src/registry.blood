@@ -1,0 +1,231 @@
+namespace venra
+
+/// Who may call a route. Every route names one, so none is left open by accident.
+pub enum Access {
+    /// Anyone, signed in or not.
+    Public,
+    /// Anyone signed in.
+    SignedIn,
+    /// Accounts holding this permission, such as `notes.view`, and administrators.
+    Permission { slug: str },
+    /// As `Permission`, and also the account named by the first path parameter.
+    PermissionOrSelf { slug: str },
+    /// Administrators only.
+    Administrator,
+}
+
+/// The role that may do everything.
+pub const ADMIN_ROLE: str = "admin"
+
+/// One route a feature declared.
+pub struct Route {
+    pub feature: str,
+    /// The name `handle` matches on.
+    pub name: str,
+    pub method: http.Method,
+    pub path: str,
+    pub access: Access,
+    pub sensitive: bool,
+    pub heavy: bool,
+    pub max_body: u64,
+}
+
+/// The method as it is written in a request.
+pub fn method_word(method: http.Method) -> str {
+    match method {
+        .Get => "GET",
+        .Head => "HEAD",
+        .Post => "POST",
+        .Put => "PUT",
+        .Patch => "PATCH",
+        .Delete => "DELETE",
+        _ => "OTHER",
+    }
+}
+
+/// Extra rules for a route.
+@derive(Copy)
+pub struct RouteOptions {
+    /// Shares the strict rate limit for sign-in and other guessable actions.
+    pub sensitive: bool = false,
+    /// Runs on a worker task, so slow work never holds up other visitors.
+    pub heavy: bool = false,
+    /// Largest body in bytes; `0` keeps the application's limit.
+    pub max_body: u64 = 0,
+}
+
+/// A permission, stored as `<resource>.<action>`.
+pub struct Permission { pub resource: str, pub action: str, pub name: str, pub description: Option<str> }
+
+/// A role that comes with the application. Administrators may still edit it.
+pub struct Role { pub slug: str, pub name: str, pub description: Option<str>, pub permissions: Vec<str> }
+
+/// What an activity did, used to colour the activity log.
+@derive(Copy, Eq)
+pub enum ActivityKind { Create, Update, Delete, Access }
+
+/// The word stored and shown for `kind`.
+pub fn ActivityKind.word(kind: ActivityKind) -> str {
+    match kind { .Create => "create", .Update => "update", .Delete => "delete", .Access => "access" }
+}
+
+/// An action a feature reports, such as `notes.created`.
+pub struct ActivityType { pub action: str, pub label: str, pub kind: ActivityKind }
+
+/// A live update signal. Browsers refetch when it arrives; it carries no data.
+pub struct Topic {
+    pub name: str,
+    /// Listeners who meet this rule hear it.
+    pub access: Option<Access>,
+    /// Accounts named when it is published hear it too.
+    pub affected: bool,
+}
+
+/// Upkeep that runs at start and then on its interval.
+pub struct Task { pub feature: str, pub name: str, pub every_ms: i64 }
+
+/// One database change. `id` orders all features' migrations, so start it with a date.
+pub struct Migration { pub id: str, pub name: str, pub sql: str }
+
+/// Everything the application is made of, filled in by each feature's `declare`.
+pub struct App {
+    priv feature: str = "",
+    pub features: Vec<str> = [],
+    pub routes: Vec<Route> = [],
+    pub permissions: Vec<Permission> = [],
+    pub roles: Vec<Role> = [],
+    pub activities: Vec<ActivityType> = [],
+    pub topics: Vec<Topic> = [],
+    pub tasks: Vec<Task> = [],
+    pub migrations: Vec<Migration> = [],
+    pub problems: Vec<str> = [],
+}
+
+/// Starts a feature. Everything declared until the next call belongs to it.
+pub fn App.begin(mut a: App, name: str) {
+    if !is_segment(name) { a.problems.push("Feature \"$name\" must be lowercase kebab-case.") }
+    if a.features.contains(name) { a.problems.push("Feature \"$name\" is added twice.") }
+    a.features.push(name.clone())
+    a.feature = name.clone()
+}
+
+/// Declares a route. `name` is what the feature's `handle` receives in `c.route`.
+pub fn App.route(mut a: App, method: http.Method, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    for r in a.routes {
+        if r.method == method && r.path == path { a.problems.push("${method_word(method)} $path is declared twice.") }
+        if r.feature == a.feature && r.name == name { a.problems.push("Route name \"$name\" is used twice in ${a.feature}.") }
+    }
+    a.routes.push(Route {
+        feature: a.feature.clone(),
+        name: name.clone(),
+        method,
+        path: path.clone(),
+        access: move access,
+        sensitive: options.sensitive,
+        heavy: options.heavy,
+        max_body: options.max_body,
+    })
+}
+
+/// Declares a `GET` route.
+pub fn App.get(mut a: App, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    a.route(.Get, path, name, move access, options)
+}
+
+/// Declares a `POST` route.
+pub fn App.post(mut a: App, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    a.route(.Post, path, name, move access, options)
+}
+
+/// Declares a `PUT` route.
+pub fn App.put(mut a: App, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    a.route(.Put, path, name, move access, options)
+}
+
+/// Declares a `PATCH` route.
+pub fn App.patch(mut a: App, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    a.route(.Patch, path, name, move access, options)
+}
+
+/// Declares a `DELETE` route.
+pub fn App.delete(mut a: App, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    a.route(.Delete, path, name, move access, options)
+}
+
+/// Declares the permission `<resource>.<action>`. The admin role always receives it.
+pub fn App.permission(mut a: App, resource: str, action: str, name: str, move description: Option<str> = .None) {
+    if !is_segment(resource) || !is_segment(action) {
+        a.problems.push("Permission \"$resource.$action\" must be <resource>.<action> in lowercase kebab-case.")
+    }
+    for p in a.permissions {
+        if p.resource == resource && p.action == action { a.problems.push("Permission \"$resource.$action\" is declared twice.") }
+    }
+    a.permissions.push(Permission { resource: resource.clone(), action: action.clone(), name: name.clone(), description: move description })
+}
+
+/// Declares a role that is created once with these permissions.
+pub fn App.role(mut a: App, slug: str, name: str, move description: Option<str>, move permissions: Vec<str>) {
+    if !is_segment(slug) { a.problems.push("Role \"$slug\" must be lowercase kebab-case.") }
+    if slug == ADMIN_ROLE { a.problems.push("Role \"$slug\" belongs to Auth and cannot be declared.") }
+    a.roles.push(Role { slug: slug.clone(), name: name.clone(), description: move description, permissions: move permissions })
+}
+
+/// Declares an activity such as `notes.created`.
+pub fn App.activity(mut a: App, action: str, label: str, kind: ActivityKind) {
+    for known in a.activities { if known.action == action { a.problems.push("Activity \"$action\" is declared twice.") } }
+    a.activities.push(ActivityType { action: action.clone(), label: label.clone(), kind })
+}
+
+/// Declares a live update signal and who hears it.
+pub fn App.topic(mut a: App, name: str, move access: Option<Access>, affected: bool = false) {
+    for known in a.topics { if known.name == name { a.problems.push("Live topic \"$name\" is declared twice.") } }
+    if access is .None && !affected { a.problems.push("Live topic \"$name\" reaches nobody.") }
+    a.topics.push(Topic { name: name.clone(), access: move access, affected })
+}
+
+/// Declares upkeep; the feature's `maintain` receives `name`.
+pub fn App.task(mut a: App, name: str, every_ms: i64) {
+    if every_ms <= 0 { a.problems.push("Task \"${a.feature}/$name\" needs a positive interval.") }
+    a.tasks.push(Task { feature: a.feature.clone(), name: name.clone(), every_ms })
+}
+
+/// Adds a database change. `name` is the file name, such as `202701050001_create_notes.sql`.
+pub fn App.migration(mut a: App, name: str, sql: str) {
+    let at = std.text.find(name, "_") ?? 0
+    let id: view str = name[0..at]
+    if at == 0 { a.problems.push("Migration \"$name\" must start with a number and an underscore.") }
+    for m in a.migrations { if m.id == id { a.problems.push("Migrations \"${m.name}\" and \"$name\" share an id.") } }
+    a.migrations.push(Migration { id: id.to_owned(), name: name.clone(), sql: sql.clone() })
+}
+
+priv fn known_permission(a: App, slug: str) -> bool {
+    for p in a.permissions { if "${p.resource}.${p.action}" == slug { return true } }
+    false
+}
+
+priv fn check_access(mut a: App, access: Access, place: str) {
+    let slug = match access {
+        .Permission { slug } => slug.clone(),
+        .PermissionOrSelf { slug } => slug.clone(),
+        _ => "",
+    }
+    if slug.len() > 0 {
+        if !known_permission(a, slug) { a.problems.push("$place needs permission \"$slug\", which no feature declares.") }
+    }
+}
+
+/// Finds mistakes that only show once every feature is in place.
+pub fn App.review(mut a: App) {
+    let found: App = App {}
+    found.permissions = std.mem.take(mut a.permissions)
+    for r in a.routes { check_access(mut found, r.access, "${method_word(r.method)} ${r.path}") }
+    for t in a.topics { if t.access is .Some(x) { check_access(mut found, x, "Live topic ${t.name}") } }
+    for r in a.roles {
+        for slug in r.permissions {
+            if !known_permission(found, slug) { found.problems.push("Role \"${r.slug}\" names permission \"$slug\", which no feature declares.") }
+        }
+    }
+    a.permissions = std.mem.take(mut found.permissions)
+    for p in found.problems { a.problems.push(p.clone()) }
+    a.migrations.sort_by_key({ m => m.id.clone() })
+}

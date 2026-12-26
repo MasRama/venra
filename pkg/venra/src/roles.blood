@@ -1,0 +1,293 @@
+namespace venra
+
+priv const ROLES_EDITING: str = "auth.roles-editing"
+
+@derive(sql.Row)
+priv struct RolePermission { role_id: str, slug: str }
+
+@derive(sql.Row)
+priv struct RoleCount { role_id: str, count: i64 }
+
+priv fn role_json(role: RoleRow, permissions: [str], users: i64) -> str {
+    let j = Json.object()
+    j.text("id", role.id)
+    j.text("name", role.name)
+    j.text("slug", role.slug)
+    j.maybe_text("description", role.description)
+    j.texts("permissions", permissions)
+    j.int("userCount", users)
+    j.int("revision", role.revision)
+    (move j).done()
+}
+
+/// The role as JSON, with its permissions and member count read fresh.
+priv fn stored_role_json(role: RoleRow) -> str needs { sql.Db } fails { sql.Error } {
+    let permissions = sql.column<str>(sql"SELECT p.slug FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id WHERE rp.role_id = ${role.id} ORDER BY p.resource ASC, p.action ASC")?
+    let users = sql"SELECT count(*) FROM user_roles WHERE role_id = ${role.id}".scalar<i64>()?
+    role_json(role, permissions, users)
+}
+
+priv fn list_roles() -> Answer needs { sql.Db } fails { sql.Error } {
+    let granted: Map<str, Vec<str>> = Map.new()
+    for row in sql"SELECT rp.role_id, p.slug FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id ORDER BY p.resource ASC, p.action ASC".query_as<RolePermission>()? {
+        granted.push_entry(row.role_id.clone(), row.slug.clone())
+    }
+    let counts: Map<str, i64> = Map.new()
+    for row in sql"SELECT role_id, count(*) AS count FROM user_roles GROUP BY role_id".query_as<RoleCount>()? {
+        counts.insert(row.role_id.clone(), row.count)
+    }
+    let list = Json.list()
+    for role in all_roles()? {
+        let permissions = granted.get_cloned_str(role.id) ?? []
+        list.item(role_json(role, permissions, counts.get_cloned_str(role.id) ?? 0))
+    }
+    done("OK", "{\"roles\":${(move list).done()}}")
+}
+
+priv fn list_permissions() -> Answer needs { sql.Db } fails { sql.Error } {
+    let groups = Json.object()
+    let resource: str = ""
+    let list = Json.list()
+    for p in all_permissions()? {
+        if p.resource != resource {
+            let full = std.mem.replace(mut list, Json.list())
+            if resource.len() > 0 { groups.raw(resource, (move full).done()) }
+            resource = p.resource.clone()
+        }
+        let j = Json.object()
+        j.text("id", p.id)
+        j.text("name", p.name)
+        j.text("slug", p.slug)
+        j.text("resource", p.resource)
+        j.text("action", p.action)
+        j.maybe_text("description", p.description)
+        list.item((move j).done())
+    }
+    if resource.len() > 0 { groups.raw(resource, (move list).done()) }
+    done("OK", (move groups).done())
+}
+
+/// Permission ids for `slugs`, without repeats. Refuses unknown ones, and anyone but an administrator.
+priv fn chosen_permissions(slugs: [str], user: str) -> Vec<str> needs { sql.Db } fails { Refusal, sql.Error } {
+    let known = all_permissions()?
+    let seen: Vec<str> = []
+    let ids: Vec<str> = []
+    let unknown: Vec<str> = []
+    for slug in slugs {
+        if seen.contains(slug) { continue }
+        seen.push(slug.clone())
+        let id: str = ""
+        for p in known { if p.slug == slug { id = p.id.clone() } }
+        if id.len() > 0 { ids.push(id) } else { unknown.push("Unknown permission: $slug") }
+    }
+    if unknown.len() > 0 { fail invalid("permissions", unknown) }
+    ids
+}
+
+priv fn role_name_rule() -> TextRule {
+    TextRule {
+        min: 2,
+        min_message: "Role name must be at least 2 characters",
+        max: 100,
+        max_message: "Role name must be at most 100 characters",
+        label: "Role name",
+    }
+}
+
+priv fn role_slug_rule() -> TextRule {
+    TextRule {
+        min: 2,
+        min_message: "Slug must be at least 2 characters",
+        max: 100,
+        max_message: "Slug must be at most 100 characters",
+        pattern: .Slug,
+        pattern_message: "Slug may only contain lowercase letters, numbers, and hyphens",
+        label: "Slug",
+    }
+}
+
+priv fn role_description_rule() -> TextRule {
+    TextRule { max: 500, max_message: "Description must be at most 500 characters", label: "Description" }
+}
+
+priv fn permission_list() -> ListRule { ListRule { item_message: "Permission is required" } }
+
+priv fn duplicate_slug() -> Refusal { refusal(409, "DUPLICATE_SLUG", "Slug already in use") }
+
+priv fn report_role(mut c: Ctx, me: Actor, action: str, id: str, name: str, metadata: str) {
+    c.report(Activity {
+        action: action.clone(),
+        resource: "roles",
+        actor: .Some(me.id.clone()),
+        target: .Some(id.clone()),
+        label: .Some(name.clone()),
+        metadata: metadata.clone(),
+    })
+}
+
+priv fn create_role(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let name = form.text("name", role_name_rule())
+    let slug = form.text("slug", role_slug_rule())
+    let description: Option<str> = match form.change("description", role_description_rule()) { .Set { value } => .Some(value.clone()), _ => .None }
+    let wanted = form.maybe_texts("permissions", permission_list()) ?? []
+    form.check()?
+    let permissions = chosen_permissions(wanted, me.id)?
+    if permissions.len() > 0 && !is_admin(me.id)? { fail forbidden() }
+    let id = new_id()?
+    let ids = new_ids(permissions.len())?
+    let now = Runtime.now()
+    let made = try sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"INSERT INTO roles (id, name, slug, description, created_at, updated_at) VALUES ($id, $name, $slug, $description, $now, $now)")?
+        set_role_permissions(tx, id, permissions, ids, now)?
+    })
+    match made {
+        .Ok(_) => {}
+        .Err(.UniqueViolation) => { fail duplicate_slug() }
+        .Err(e) => { fail e }
+    }
+    publish("auth.roles-changed")?
+    report_role(mut c, me, "roles.created", id, name, "{\"permissionCount\":${permissions.len()}}")
+    let .Some(role) = role_by_id(id)? else { fail trouble("The new role disappeared") }
+    done_with(201, "Role created", "{\"role\":${stored_role_json(role)?}}")
+}
+
+priv fn update_role(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let form = c.input()
+    let revision = form.positive("revision")
+    let name = form.maybe_text("name", role_name_rule())
+    let slug = form.maybe_text("slug", role_slug_rule())
+    let description = form.change("description", role_description_rule())
+    let wanted = form.maybe_texts("permissions", permission_list())
+    let any = name is .Some(_) || slug is .Some(_) || !(description is .Keep) || wanted is .Some(_)
+    form.require(any, "At least one field is required to update")
+    form.check()?
+
+    let .Some(existing) = role_by_id(id)? else { fail missing("Role not found") }
+    if existing.slug == ADMIN_ROLE { fail refusal(403, "PROTECTED_ROLE", "Cannot edit the admin role") }
+    let permissions: Vec<str> = []
+    if wanted is .Some(slugs) {
+        permissions = chosen_permissions(slugs, me.id)?
+        if !is_admin(me.id)? { fail forbidden() }
+    }
+    let ids = new_ids(permissions.len())?
+    let now = Runtime.now()
+    let sets = sql.join_queries([
+        sql.opt(name, |v| sql"name = $v, "),
+        sql.opt(slug, |v| sql"slug = $v, "),
+        match description {
+            .Keep => sql"",
+            .Clear => sql"description = NULL, ",
+            .Set { value } => sql"description = $value, ",
+        },
+    ], "")
+    let result = try sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let n = tx.exec(sql"UPDATE roles SET ${sets}revision = revision + 1, updated_at = $now WHERE id = $id AND revision = $revision")?
+        if n > 0 && wanted is .Some(_) { set_role_permissions(tx, id, permissions, ids, now)? }
+        n
+    })
+    let changed: i64 = match result {
+        .Ok(n) => n,
+        .Err(.UniqueViolation) => { fail duplicate_slug() }
+        .Err(e) => { fail e }
+    }
+    let .Some(role) = role_by_id(id)? else { fail missing("Role not found") }
+    let saved = stored_role_json(role)?
+    if changed == 0 { fail stale("Someone else changed this role since you opened it", saved) }
+    publish_to("auth.account-changed", members_of(id)?)?
+    publish("auth.roles-changed")?
+    report_role(mut c, me, "roles.updated", id, role.name, "{\"permissionsChanged\":${wanted is .Some(_)}}")
+    done("Role updated", "{\"role\":$saved}")
+}
+
+priv fn delete_roles(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let ids = form.texts("ids", ListRule { item_message: "Role ID is required", min_message: "At least one ID must be selected" })
+    form.check()?
+    let targets: Vec<RoleRow> = []
+    let members: Vec<str> = []
+    for id in ids {
+        let .Some(role) = role_by_id(id)? else { continue }
+        if role.slug == ADMIN_ROLE { fail refusal(400, "PROTECTED_ROLE", "Cannot delete the admin role") }
+        members.append_cloned(members_of(id)?)
+        targets.push(role.clone())
+    }
+    let n = sql"DELETE FROM roles WHERE id IN ${sql.list(ids)}".exec()?
+    publish_to("auth.account-changed", members)?
+    publish("auth.roles-changed")?
+    Runtime.log(40, "Roles deleted", "{\"adminId\":${quoted(me.id)},\"deletedIds\":${text_list(ids)},\"count\":$n}")
+    for role in targets { report_role(mut c, me, "roles.deleted", role.id, role.name, "{}") }
+    done("Roles deleted", "{\"deleted\":$n}")
+}
+
+/// Everyone editing something in `room`, as `{ "<key>": [{ id, name }] }`.
+pub fn editing_json(room: str) -> str needs { Runtime } {
+    let keys: Vec<str> = []
+    let all = Runtime.editors(room)
+    for e in all { if !keys.contains(e.key) { keys.push(e.key.clone()) } }
+    let out = Json.object()
+    for key in keys {
+        let list = Json.list()
+        for e in all {
+            if e.key == key { list.item("{\"id\":${quoted(e.id)},\"name\":${quoted(e.name)}}") }
+        }
+        out.raw(key, (move list).done())
+    }
+    (move out).done()
+}
+
+/// Notes that `me` has `key` open for editing. `room` is the live topic that announces editors.
+pub fn start_editing(room: str, key: str, me: Actor) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    if Runtime.enter(room, key, me.id, me.name) { publish(room)? }
+}
+
+/// Notes that `me` stopped editing `key`.
+pub fn stop_editing(room: str, key: str, me: Actor) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    if Runtime.leave(room, key, me.id) { publish(room)? }
+}
+
+priv fn declare_roles(mut app: App) {
+    app.begin("roles")
+    app.permission("roles", "view", "View Roles")
+    app.permission("roles", "create", "Create Roles")
+    app.permission("roles", "edit", "Edit Roles")
+    app.permission("roles", "delete", "Delete Roles")
+    app.get("/api/roles", "list", .Permission { slug: "roles.view" })
+    app.get("/api/roles/permissions", "permissions", .Permission { slug: "roles.view" })
+    app.get("/api/roles/editing", "editing", .Permission { slug: "roles.view" })
+    app.put("/api/roles/{id}/editing", "start-editing", .Permission { slug: "roles.edit" })
+    app.delete("/api/roles/{id}/editing", "stop-editing", .Permission { slug: "roles.edit" })
+    app.post("/api/roles", "create", .Permission { slug: "roles.create" })
+    app.put("/api/roles/{id}", "update", .Permission { slug: "roles.edit" })
+    app.delete("/api/roles", "delete", .Permission { slug: "roles.delete" })
+    app.topic("auth.roles-changed", .Some(.Permission { slug: "roles.view" }))
+    app.topic(ROLES_EDITING, .Some(.Permission { slug: "roles.view" }))
+    app.activity("roles.created", "Role created", .Create)
+    app.activity("roles.updated", "Role updated", .Update)
+    app.activity("roles.deleted", "Role deleted", .Delete)
+}
+
+priv fn answer_roles(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    match c.route {
+        "list" => list_roles()?,
+        "permissions" => list_permissions()?,
+        "editing" => done("OK", "{\"editing\":${editing_json(ROLES_EDITING)}}"),
+        "start-editing" => {
+            if role_by_id(c.param(0))? is .None { fail missing("Role not found") }
+            start_editing(ROLES_EDITING, c.param(0), c.me()?)?
+            done_plain("OK")
+        }
+        "stop-editing" => {
+            stop_editing(ROLES_EDITING, c.param(0), c.me()?)?
+            done_plain("OK")
+        }
+        "create" => create_role(mut c)?,
+        "update" => update_role(mut c)?,
+        "delete" => delete_roles(mut c)?,
+        _ => fail trouble("Unknown roles route ${c.route}"),
+    }
+}

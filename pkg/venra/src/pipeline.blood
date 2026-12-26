@@ -1,0 +1,340 @@
+namespace venra
+
+/// One request as it arrived, before anything was checked.
+pub struct Incoming {
+    pub route: Option<Route> = .None,
+    pub method: http.Method,
+    pub path: str,
+    pub query: str = "",
+    pub params: Vec<str> = [],
+    pub body: Vec<u8> = [],
+    pub cookies: str = "",
+    /// The `X-CSRF-Token` header.
+    pub csrf: str = "",
+    pub request_id: str = "",
+    pub forwarded: Option<str> = .None,
+    /// The `X-Test-Ip` header, read in test mode only.
+    pub test_ip: Option<str> = .None,
+    pub user_agent: Option<str> = .None,
+    pub content_type: str = "",
+    pub accepts_gzip: bool = false,
+    pub ip: u32 = 0,
+    pub started: i64 = 0,
+}
+
+/// What the checks before a route decided.
+pub struct Pass {
+    pub request_id: str,
+    pub csrf: str = "",
+    pub ip: str,
+    pub actor: Option<Actor> = .None,
+    pub headers: Vec<(str, str)> = [],
+    pub refused: Option<Refusal> = .None,
+}
+
+priv const CSRF_COOKIE: str = "csrf_token"
+priv const CSRF_AGE_S: u64 = 86_400
+priv const MAX_FORWARDED: u64 = 32
+
+priv fn is_api(path: str) -> bool { path.starts_with("/api/") }
+
+priv fn changes_state(method: http.Method) -> bool { !(method is .Get || method is .Head || method is .Options) }
+
+priv fn safe_request_id(raw: str) -> bool {
+    if raw.len() == 0 || raw.len() > 128 { return false }
+    for c in raw.chars() {
+        let mark = c == 46 || c == 95 || c == 126 || c == 58 || c == 43 || c == 45
+        if c >= 128 || !(mark || is_alnum(c.to_u8())) { return false }
+    }
+    true
+}
+
+/// The address `hops` proxies back, or nothing when the header cannot be trusted.
+pub fn forwarded_address(header: str, hops: u64) -> Option<str> {
+    let parts = header.split(",")
+    if parts.len() > MAX_FORWARDED || parts.len() < hops || hops == 0 { return .None }
+    let chosen: str = ""
+    for i in 0..parts.len() {
+        let ip = trimmed(parts[i])
+        if !is_ip(ip) { return .None }
+        if i == parts.len() - hops { chosen = ip }
+    }
+    .Some(chosen)
+}
+
+/// Whether `text` looks like an IPv4 or IPv6 address.
+priv fn is_ip(text: str) -> bool {
+    if parse_ipv4(text) is .Some(_) { return true }
+    if text.len() < 2 || text.len() > 45 || !text.contains(":") { return false }
+    for c in text.chars() {
+        let digit = c >= 48 && c <= 58
+        let letter = (c >= 65 && c <= 70) || (c >= 97 && c <= 102)
+        if !(digit || letter || c == 46) { return false }
+    }
+    true
+}
+
+priv fn client_ip(r: Incoming) -> str needs { Runtime } {
+    let config = Runtime.config()
+    if config.mode == .Test && r.test_ip is .Some(ip) { return ip.clone() }
+    if config.trust_proxy && r.forwarded is .Some(f) {
+        if forwarded_address(f, config.proxy_hops) is .Some(ip) { return ip }
+    }
+    format_ipv4(r.ip)
+}
+
+priv fn ceil_seconds(ms: i64) -> i64 { (ms + 999) / 1000 }
+
+/// Counts the request; returns a refusal when the limit is spent.
+priv fn limit(mut pass: Pass, bucket: str, max: u64, window_ms: i64) -> bool needs { Runtime } {
+    let a = Runtime.admit(bucket, pass.ip, max, window_ms)
+    pass.headers.retain { h => !h.0.starts_with("X-RateLimit") }
+    pass.headers.push(("X-RateLimit-Limit", "$max"))
+    pass.headers.push(("X-RateLimit-Remaining", "${a.remaining}"))
+    pass.headers.push(("X-RateLimit-Reset", "${ceil_seconds(Runtime.now() + a.reset_ms)}"))
+    if a.allowed { return true }
+    let r = refusal(429, "RATE_LIMITED", "Too many requests, please try again later")
+    if a.reset_ms > 0 { r.retry_after = .Some(ceil_seconds(a.reset_ms).to_u64()) }
+    pass.refused = .Some(move r)
+    false
+}
+
+priv fn read_cookie(cookies: str, name: str) -> str { http.Cookie.get(cookies, name) ?? "" }
+
+/// Makes sure the browser holds a CSRF token; returns it.
+priv fn csrf_token(r: Incoming, mut pass: Pass) -> str needs { Runtime } fails { Trouble } {
+    let held = read_cookie(r.cookies, CSRF_COOKIE)
+    if held.len() > 0 { return held }
+    let token = std.enc.hex_str(Runtime.random(32)?)
+    let options = http.CookieOptions { http_only: false, secure: Runtime.config().production(), path: "/", max_age: .Some(CSRF_AGE_S) }
+    if http.Cookie.format(CSRF_COOKIE, token, options) is .Some(line) { pass.headers.push(("Set-Cookie", line.clone())) }
+    token
+}
+
+priv fn body_limit(r: Incoming) -> u64 needs { Runtime } {
+    match r.route {
+        .Some(route) => if route.max_body > 0 { route.max_body } else { Runtime.config().max_json_bytes },
+        .None => Runtime.config().max_json_bytes,
+    }
+}
+
+priv fn too_large() -> Refusal { refusal(413, "PAYLOAD_TOO_LARGE", "Request body too large") }
+
+/// Pages someone with a temporary password may still use.
+priv fn open_before_password_change(path: str) -> bool {
+    path == "/api/auth/csrf" || path == "/api/auth/me" || path == "/api/auth/change-password" || path == "/api/auth/logout"
+}
+
+/// Every check that comes before the route itself, in order: rate limits, CSRF, temporary password,
+/// body size. `length` is the size of the body, as far as it is known.
+pub fn check_request(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let id = trimmed(r.request_id)
+    let pass = Pass { request_id: if safe_request_id(id) { id } else { new_id()? }, ip: client_ip(r) }
+    if !is_api(r.path) {
+        if length > Runtime.config().max_json_bytes { pass.refused = .Some(too_large()) }
+        return pass
+    }
+    let config = Runtime.config()
+    if !limit(mut pass, "global", config.rate_max, config.rate_window_ms) { return pass }
+    if r.route is .Some(route) && route.sensitive {
+        if !limit(mut pass, "sensitive", config.sensitive_max, config.sensitive_window_ms) { return pass }
+    }
+    pass.csrf = csrf_token(r, mut pass)?
+    if changes_state(r.method) && !std.crypto.ct_eq(r.csrf, pass.csrf) {
+        pass.refused = .Some(refusal(403, "CSRF_INVALID", "Invalid CSRF token"))
+        return pass
+    }
+    let session = read_cookie(r.cookies, SESSION_COOKIE)
+    if session.len() > 0 { pass.actor = find_actor(session)? }
+    if pass.actor is .Some(a) && a.must_change_password && !open_before_password_change(r.path) {
+        pass.refused = .Some(refusal(403, "PASSWORD_CHANGE_REQUIRED", "Change your temporary password before continuing"))
+        return pass
+    }
+    if changes_state(r.method) && length > body_limit(r) {
+        pass.refused = .Some(too_large())
+    }
+    pass
+}
+
+/// Refuses callers who do not meet the route's access rule.
+priv fn guard(route: Route, r: Incoming, actor: Option<Actor>) needs { sql.Db } fails { Refusal, sql.Error } {
+    if route.access is .Public { return }
+    let .Some(a) = actor else { fail unauthorized() }
+    let first = r.params.get_cloned(0) ?? ""
+    if !meets(a.id, route.access, first)? { fail forbidden() }
+}
+
+/// An answer on its way out. `stream` is set when the connection should become a live stream.
+pub struct Outgoing {
+    pub status: u16,
+    pub kind: str,
+    pub body: Vec<u8>,
+    pub headers: Vec<(str, str)>,
+    pub stream: Option<Actor> = .None,
+}
+
+priv const JSON_KIND: str = "application/json"
+
+priv fn outgoing_json(status: u16, text: str) -> Outgoing {
+    let bytes: [u8] = text
+    Outgoing { status, kind: JSON_KIND, body: bytes.to_vec(), headers: [] }
+}
+
+priv fn refused(r: Refusal) -> Outgoing {
+    let out = outgoing_json(r.status, r.body())
+    if r.retry_after is .Some(s) { out.headers.push(("Retry-After", "$s")) }
+    out
+}
+
+/// Logs what went wrong and answers a plain 500. Only development shows the reason.
+priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Runtime } {
+    let j = Json.object()
+    j.text("requestId", pass.request_id)
+    j.text("method", method_word(r.method))
+    j.text("path", r.path)
+    if r.route is .Some(route) { j.text("feature", route.feature) }
+    j.text("error", what)
+    Runtime.log(50, "Unhandled application error", (move j).done())
+    let message = if Runtime.config().mode == .Development { what.clone() } else { "Internal Server Error" }
+    refused(refusal(500, "INTERNAL_ERROR", message))
+}
+
+priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
+    Ctx {
+        feature: route.feature.clone(),
+        route: route.name.clone(),
+        method: r.method,
+        path: r.path.clone(),
+        params: r.params.clone(),
+        query: http.Form.parse(r.query),
+        body: r.body.clone(),
+        content_type: r.content_type.clone(),
+        cookies: r.cookies.clone(),
+        ip: pass.ip.clone(),
+        user_agent: r.user_agent.clone(),
+        request_id: pass.request_id.clone(),
+        csrf: pass.csrf.clone(),
+        actor: pass.actor.clone(),
+        headers: [],
+    }
+}
+
+priv fn outgoing(answer: Answer, c: Ctx) -> Outgoing {
+    let out = match answer.payload {
+        .Json { text } => outgoing_json(answer.status, text),
+        .Plain { text } => {
+            let bytes: [u8] = text
+            Outgoing { status: answer.status, kind: "text/plain; charset=UTF-8", body: bytes.to_vec(), headers: [] }
+        }
+        .File { kind, bytes } => Outgoing { status: answer.status, kind: kind.clone(), body: bytes.clone(), headers: [] },
+        .Stream => Outgoing { status: 200, kind: "text/event-stream", body: [], headers: [], stream: c.actor.clone() },
+    }
+    out.headers = c.headers.clone()
+    out
+}
+
+/// Hands what a route reported to every feature. A failure is logged and never fails the request.
+priv fn tell_features(reports: Vec<Activity>) needs { Feature, Runtime } {
+    for activity in reports {
+        let what = try {
+            Feature.observe(activity)?
+            continue
+        } catch { Trouble { what } => what, e => "$e" }
+        Runtime.log(50, "Failed to record application activity", "{\"error\":${quoted(what)}}")
+    }
+}
+
+priv fn call_feature(r: Incoming, pass: Pass, route: Route) -> Outgoing needs { Feature, Runtime, sql.Db } {
+    let c = context_of(r, pass, route)
+    defer tell_features(c.reports)
+    try {
+        guard(route, r, pass.actor)?
+        let answer = Feature.handle(mut c)?
+        outgoing(answer, c)
+    } catch {
+        Refusal { status, code, message, errors, current, retry_after } => {
+            let out = refused(Refusal { status, code, message, errors, current, retry_after })
+            for h in c.headers { out.headers.push(h.clone()) }
+            out
+        }
+        Trouble { what } => broken(r, pass, what),
+        e => broken(r, pass, "$e"),
+    }
+}
+
+/// Runs the checks for a request whose head was not checked before.
+priv fn pass_for(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db } {
+    let fallback = Pass { request_id: new_id() ?? "", ip: format_ipv4(r.ip) }
+    try { check_request(r, length)? } catch {
+        Trouble { what } => {
+            fallback.refused = .Some(refusal(500, "INTERNAL_ERROR", what))
+            fallback
+        }
+        e => {
+            fallback.refused = .Some(refusal(500, "INTERNAL_ERROR", "$e"))
+            fallback
+        }
+    }
+}
+
+/// Answers one API request that passed its checks.
+priv fn answer_api(r: Incoming, pass: Pass) -> Outgoing needs { Feature, Runtime, sql.Db } {
+    if pass.refused is .Some(no) {
+        return if no.status == 500 { broken(r, pass, no.message) } else { refused(no) }
+    }
+    match r.route {
+        .Some(route) => call_feature(r, pass, route),
+        .None => {
+            let out = not_found()
+            if !changes_state(r.method) { out.headers.push(("Cache-Control", "no-store")) }
+            out
+        }
+    }
+}
+
+priv fn not_found() -> Outgoing { plain(404, "404 Not Found") }
+
+priv fn plain(status: u16, text: str) -> Outgoing {
+    let bytes: [u8] = text
+    Outgoing { status, kind: "text/plain; charset=UTF-8", body: bytes.to_vec(), headers: [] }
+}
+
+priv const PERMISSIONS_POLICY: str = "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+
+/// Headers every response carries.
+priv fn security_headers(production: bool) -> Vec<(str, str)> {
+    let script = if production { "'self'" } else { "'self' 'unsafe-inline'" }
+    let sockets = if production { "wss:" } else { "wss: ws:" }
+    let csp: str = "default-src 'self'; script-src $script; style-src 'self' 'unsafe-inline' https://rsms.me https://fonts.googleapis.com; img-src 'self' data: blob: https:; font-src 'self' data: https:; connect-src 'self' https: $sockets; media-src 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'"
+    let lines: Vec<(str, str)> = [
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Frame-Options", "DENY"),
+        ("Referrer-Policy", "strict-origin-when-cross-origin"),
+        ("X-XSS-Protection", "0"),
+        ("Content-Security-Policy", csp),
+        ("Permissions-Policy", PERMISSIONS_POLICY),
+    ]
+    if production { lines.push(("Strict-Transport-Security", "max-age=31536000; includeSubDomains")) }
+    lines
+}
+
+priv fn compressible(kind: str) -> bool {
+    kind.starts_with("text/") || kind.starts_with("application/json") || kind.starts_with("application/javascript") || kind.starts_with("image/svg") || kind.starts_with("application/manifest")
+}
+
+priv fn quiet(path: str) -> bool {
+    path == "/health" || path == "/ready" || path == "/venra.png" || path.starts_with("/assets/") || path.starts_with("/landing/")
+}
+
+priv fn log_request(r: Incoming, pass: Pass, status: u16) needs { Runtime } {
+    if quiet(r.path) || !(is_api(r.path) || status >= 400) { return }
+    let j = Json.object()
+    j.text("requestId", pass.request_id)
+    j.text("method", method_word(r.method))
+    j.text("path", r.path)
+    j.int("status", status.to_i64())
+    j.int("durationMs", Runtime.now() - r.started)
+    j.text("ip", pass.ip)
+    if r.user_agent is .Some(ua) { j.text("userAgent", ua) }
+    Runtime.log(30, "HTTP request", (move j).done())
+}

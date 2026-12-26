@@ -1,0 +1,7 @@
+namespace venra
+
+test "a script splits around triggers, quotes and comments" {
+    let parts = statements("CREATE TABLE a (b TEXT DEFAULT ';'); -- note;\nCREATE TRIGGER t BEFORE INSERT ON a BEGIN SELECT 1; END;\nDROP TABLE a")
+    assert parts.len() == 3
+    assert parts[1].ends_with("END")
+}

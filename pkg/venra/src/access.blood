@@ -1,0 +1,182 @@
+namespace venra
+
+/// A role as stored.
+@derive(sql.Row)
+pub struct RoleRow {
+    pub id: str,
+    pub name: str,
+    pub slug: str,
+    pub description: Option<str>,
+    pub revision: i64,
+}
+
+/// A permission as stored.
+@derive(sql.Row)
+pub struct PermissionRow {
+    pub id: str,
+    pub name: str,
+    pub slug: str,
+    pub resource: str,
+    pub action: str,
+    pub description: Option<str>,
+}
+
+/// An account's id and name.
+@derive(sql.Row)
+pub struct Person { pub id: str, pub name: str }
+
+/// Whether `user` belongs to the role called `slug`.
+pub fn has_role(user: str, slug: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT r.id FROM roles r INNER JOIN user_roles ur ON r.id = ur.role_id WHERE ur.user_id = $user AND r.slug = $slug".scalar_opt<str>()? is .Some(_)
+}
+
+/// Whether `user` is an administrator.
+pub fn is_admin(user: str) -> bool needs { sql.Db } fails { sql.Error } { has_role(user, ADMIN_ROLE)? }
+
+priv fn has_permission(user: str, slug: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT DISTINCT p.id FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id INNER JOIN user_roles ur ON rp.role_id = ur.role_id WHERE ur.user_id = $user AND p.slug = $slug".scalar_opt<str>()? is .Some(_)
+}
+
+/// Whether `user` holds the permission `slug`. Administrators hold them all.
+pub fn may(user: str, slug: str) -> bool needs { sql.Db } fails { sql.Error } {
+    is_admin(user)? || has_permission(user, slug)?
+}
+
+/// Whether `user` meets a route's or topic's rule. `param` is the route's first path parameter.
+pub fn meets(user: str, access: Access, param: str) -> bool needs { sql.Db } fails { sql.Error } {
+    match access {
+        .Public => true,
+        .SignedIn => true,
+        .Permission { slug } => may(user, slug)?,
+        .PermissionOrSelf { slug } => user == param || may(user, slug)?,
+        .Administrator => is_admin(user)?,
+    }
+}
+
+/// Every role, oldest first.
+pub fn all_roles() -> Vec<RoleRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, slug, description, revision FROM roles ORDER BY created_at ASC".query_as<RoleRow>()?
+}
+
+/// The role with this id.
+pub fn role_by_id(id: str) -> Option<RoleRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, slug, description, revision FROM roles WHERE id = $id".query_opt<RoleRow>()?
+}
+
+/// Slugs of the roles `user` belongs to, oldest role first.
+pub fn roles_of(user: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT r.slug FROM roles r INNER JOIN user_roles ur ON r.id = ur.role_id WHERE ur.user_id = $user ORDER BY r.created_at ASC")?
+}
+
+@derive(sql.Row)
+priv struct UserRole { user_id: str, slug: str }
+
+/// Role slugs for several accounts at once, keyed by account id.
+pub fn roles_of_all(users: [str]) -> Map<str, Vec<str>> needs { sql.Db } fails { sql.Error } {
+    let out: Map<str, Vec<str>> = Map.new()
+    if users.len == 0 { return out }
+    let rows = sql"SELECT ur.user_id, r.slug FROM roles r INNER JOIN user_roles ur ON r.id = ur.role_id WHERE ur.user_id IN ${sql.list(users)} ORDER BY r.created_at ASC".query_as<UserRole>()?
+    for row in rows { out.push_entry(row.user_id.clone(), row.slug.clone()) }
+    out
+}
+
+/// Slugs of everything `user` may do through their roles.
+pub fn permissions_of(user: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT slug FROM permissions p WHERE id IN (SELECT rp.permission_id FROM role_permissions rp INNER JOIN user_roles ur ON rp.role_id = ur.role_id WHERE ur.user_id = $user) ORDER BY p.resource ASC, p.action ASC")?
+}
+
+/// Every stored permission.
+pub fn all_permissions() -> Vec<PermissionRow> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, slug, resource, action, description FROM permissions ORDER BY resource ASC, action ASC".query_as<PermissionRow>()?
+}
+
+/// Every administrator, oldest account first.
+pub fn administrators() -> Vec<Person> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT u.id, u.name FROM users u INNER JOIN user_roles ur ON u.id = ur.user_id INNER JOIN roles r ON r.id = ur.role_id WHERE r.slug = $ADMIN_ROLE ORDER BY u.created_at ASC".query_as<Person>()?
+}
+
+/// Ids of the accounts in a role.
+priv fn members_of(role: str) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    sql.column<str>(sql"SELECT user_id FROM user_roles WHERE role_id = $role")?
+}
+
+/// A new random id.
+pub fn new_id() -> str needs { Runtime } fails { Trouble } {
+    let b = Runtime.random(16)?
+    b[6] = (b[6] & 15) | 64
+    b[8] = (b[8] & 63) | 128
+    let h = std.enc.hex_str(b)
+    "${h[0..8]}-${h[8..12]}-${h[12..16]}-${h[16..20]}-${h[20..32]}"
+}
+
+/// Replaces the roles of `user`. Run it inside a transaction.
+priv fn set_user_roles(tx: sql.Tx, user: str, roles: [str], ids: [str], now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"DELETE FROM user_roles WHERE user_id = $user")?
+    for i in 0..roles.len {
+        let _ = tx.exec(sql"INSERT INTO user_roles (id, user_id, role_id, created_at) VALUES (${ids[i]}, $user, ${roles[i]}, $now)")?
+    }
+}
+
+priv fn set_role_permissions(tx: sql.Tx, role: str, permissions: [str], ids: [str], now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"DELETE FROM role_permissions WHERE role_id = $role")?
+    for i in 0..permissions.len {
+        let _ = tx.exec(sql"INSERT INTO role_permissions (id, role_id, permission_id, created_at) VALUES (${ids[i]}, $role, ${permissions[i]}, $now)")?
+    }
+}
+
+priv fn new_ids(count: u64) -> Vec<str> needs { Runtime } fails { Trouble } {
+    let out: Vec<str> = []
+    for _ in 0..count { out.push(new_id()?) }
+    out
+}
+
+/// Stores every declared permission, and gives each one to the admin role.
+pub fn sync_permissions(app: App) -> u64 needs { sql.Db, Runtime } fails { sql.Error } {
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> u64 {
+        let inserted: u64 = 0
+        for p in app.permissions {
+            let slug = "${p.resource}.${p.action}"
+            let id = "venra-permission-${p.resource}-${p.action}"
+            let new = tx.exec(sql"INSERT INTO permissions (id, name, slug, resource, action, description, created_at, updated_at) VALUES ($id, ${p.name}, $slug, ${p.resource}, ${p.action}, ${p.description}, $now, $now) ON CONFLICT (slug) DO NOTHING")?
+            if new > 0 { inserted = inserted + 1 }
+            else {
+                let _ = tx.exec(sql"UPDATE permissions SET name = ${p.name}, description = ${p.description}, resource = ${p.resource}, action = ${p.action}, updated_at = $now WHERE slug = $slug AND (name IS NOT ${p.name} OR description IS NOT ${p.description} OR resource IS NOT ${p.resource} OR action IS NOT ${p.action})")?
+            }
+            let grant = "venra-role-permission:admin:$slug"
+            let _ = tx.exec(sql"INSERT INTO role_permissions (id, role_id, permission_id, created_at) SELECT $grant, roles.id, permissions.id, $now FROM roles JOIN permissions ON permissions.slug = $slug WHERE roles.slug = 'admin' ON CONFLICT (role_id, permission_id) DO NOTHING")?
+        }
+        inserted
+    })?
+}
+
+/// Ids of the stored permissions called `slugs`.
+priv fn permission_ids(slugs: [str]) -> Vec<str> needs { sql.Db } fails { sql.Error } {
+    if slugs.len == 0 { return [] }
+    sql.column<str>(sql"SELECT id FROM permissions WHERE slug IN ${sql.list(slugs)}")?
+}
+
+/// Creates every declared role that does not exist yet.
+pub fn sync_roles(app: App) -> u64 needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let now = Runtime.now()
+    let created: u64 = 0
+    for role in app.roles {
+        if sql"SELECT id FROM roles WHERE slug = ${role.slug}".scalar_opt<str>()? is .Some(_) { continue }
+        let id = new_id()?
+        let permissions = permission_ids(role.permissions)?
+        let ids = new_ids(permissions.len())?
+        sql.tx_write(|mut tx: sql.Tx| -> () {
+            let _ = tx.exec(sql"INSERT INTO roles (id, name, slug, description, created_at, updated_at) VALUES ($id, ${role.name}, ${role.slug}, ${role.description}, $now, $now)")?
+            set_role_permissions(tx, id, permissions, ids, now)?
+        })?
+        created = created + 1
+    }
+    created
+}
+
+/// Creates the two roles every application has.
+pub fn seed_roles() needs { sql.Db } fails { sql.Error } {
+    let at: i64 = 1_704_067_200_000
+    let _ = sql"INSERT INTO roles (id, name, slug, description, created_at, updated_at) VALUES ('venra-role-admin', 'Admin', 'admin', 'Full access to all features', $at, $at) ON CONFLICT (slug) DO NOTHING".exec()?
+    let _ = sql"INSERT INTO roles (id, name, slug, description, created_at, updated_at) VALUES ('venra-role-user', 'User', 'user', 'Standard user access', $at, $at) ON CONFLICT (slug) DO NOTHING".exec()?
+}

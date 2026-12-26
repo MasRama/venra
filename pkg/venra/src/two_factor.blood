@@ -1,0 +1,212 @@
+namespace venra
+
+priv const CHALLENGE_COOKIE: str = "auth_2fa"
+priv const CHALLENGE_PATH: str = "/api/auth/two-factor/challenge"
+priv const CHALLENGE_MS: i64 = 300_000
+priv const CHALLENGE_TRIES: i64 = 5
+
+@derive(sql.Row)
+priv struct TwoFactor {
+    two_factor_secret: Option<str>,
+    two_factor_pending_secret: Option<str>,
+    two_factor_enabled_at: Option<i64>,
+    two_factor_last_step: Option<i64>,
+}
+
+priv fn two_factor_of(user: str) -> TwoFactor needs { sql.Db } fails { sql.Error } {
+    sql"SELECT two_factor_secret, two_factor_pending_secret, two_factor_enabled_at, two_factor_last_step FROM users WHERE id = $user".query_opt<TwoFactor>()? ?? TwoFactor {
+        two_factor_secret: .None,
+        two_factor_pending_secret: .None,
+        two_factor_enabled_at: .None,
+        two_factor_last_step: .None,
+    }
+}
+
+priv fn codes_left(user: str) -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM two_factor_recovery_codes WHERE user_id = $user AND used_at IS NULL".scalar<i64>()?
+}
+
+priv fn store_codes(tx: sql.Tx, user: str, codes: [str], ids: [str], now: i64) needs { sql.Db } fails { sql.Error } {
+    let _ = tx.exec(sql"DELETE FROM two_factor_recovery_codes WHERE user_id = $user")?
+    for i in 0..codes.len {
+        let hash = hash_recovery_code(codes[i])
+        let _ = tx.exec(sql"INSERT INTO two_factor_recovery_codes (id, user_id, code_hash, used_at, created_at) VALUES (${ids[i]}, $user, $hash, NULL, $now)")?
+    }
+}
+
+/// Starts the second sign-in step when the account has two-factor on. Returns whether it does.
+priv fn begin_challenge(mut c: Ctx, user: str) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    if two_factor_of(user)?.two_factor_enabled_at is .None { return false }
+    let id = new_id()?
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"DELETE FROM two_factor_challenges WHERE user_id = $user")?
+        let _ = tx.exec(sql"INSERT INTO two_factor_challenges (id, user_id, user_agent, ip_address, attempts, expires_at, created_at) VALUES ($id, $user, ${c.user_agent}, ${c.ip}, 0, ${now + CHALLENGE_MS}, $now)")?
+    })?
+    c.set_cookie(CHALLENGE_COOKIE, id, CHALLENGE_PATH, (CHALLENGE_MS / 1000).to_u64())
+    true
+}
+
+priv fn drop_challenge(mut c: Ctx, id: str) needs { Runtime, sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM two_factor_challenges WHERE id = $id".exec()?
+    c.set_cookie(CHALLENGE_COOKIE, "", CHALLENGE_PATH, 0)
+}
+
+priv fn challenge_expired() -> Refusal {
+    refusal(401, "TWO_FACTOR_CHALLENGE_EXPIRED", "Your sign-in expired. Enter your password again.")
+}
+
+priv const CODE_MESSAGE: str = "Enter the 6-digit code from your authenticator app"
+
+priv fn code_rule() -> TextRule { TextRule { pattern: .SixDigits, pattern_message: CODE_MESSAGE } }
+
+/// Second sign-in step: a code from the authenticator, or a recovery code.
+priv fn answer_challenge(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let form = c.input()
+    let code = form.maybe_text("code", code_rule())
+    let recovery = form.maybe_text("recovery_code", TextRule { min: 1, min_message: "Recovery code is required", max: 32 })
+    form.require((code is .Some(_)) != (recovery is .Some(_)), "Provide an authenticator code or a recovery code")
+    form.check()?
+
+    let now = Runtime.now()
+    let id = c.cookie(CHALLENGE_COOKIE) ?? ""
+    let owner = sql"SELECT user_id FROM two_factor_challenges WHERE id = $id AND expires_at > $now".scalar_opt<str>()?
+    let .Some(user_id) = owner else { fail challenge_expired() }
+    let state = two_factor_of(user_id)?
+    let secret = state.two_factor_secret.clone() ?? ""
+    let person = user_by_id(user_id)?
+    if person is .None || secret.len() == 0 {
+        drop_challenge(mut c, id)?
+        fail challenge_expired()
+    }
+    let .Some(user) = person else { fail challenge_expired() }
+
+    let verified = false
+    if code is .Some(digits) {
+        if verify_totp(secret, digits, now, state.two_factor_last_step) is .Some(step) {
+            verified = sql"UPDATE users SET two_factor_last_step = $step WHERE id = $user_id AND (two_factor_last_step IS NULL OR two_factor_last_step < $step)".exec()? > 0
+        }
+    } else if recovery is .Some(text) {
+        let hash = hash_recovery_code(text)
+        verified = sql"UPDATE two_factor_recovery_codes SET used_at = $now WHERE user_id = $user_id AND code_hash = $hash AND used_at IS NULL".exec()? > 0
+    }
+    if !verified {
+        let tries = sql"UPDATE two_factor_challenges SET attempts = attempts + 1 WHERE id = $id RETURNING attempts".scalar_opt<i64>()? ?? CHALLENGE_TRIES
+        Runtime.log(40, "Security: two_factor_failed", "{\"userId\":${quoted(user_id)},\"attempts\":$tries}")
+        if tries >= CHALLENGE_TRIES {
+            drop_challenge(mut c, id)?
+            fail refusal(429, "TWO_FACTOR_LOCKED", "Too many invalid codes. Sign in again.")
+        }
+        fail refusal(401, "INVALID_TWO_FACTOR_CODE", "Invalid authentication code")
+    }
+
+    drop_challenge(mut c, id)?
+    let facts = if code is .Some(_) { "{\"twoFactor\":\"authenticator\"}" } else {
+        "{\"twoFactor\":\"recovery-code\",\"recoveryCodesRemaining\":${codes_left(user_id)?}}"
+    }
+    sign_in(mut c, user, facts)?
+    done_plain("Login successful")
+}
+
+priv fn two_factor_status(mut c: Ctx) -> Answer needs { sql.Db } fails { Refusal, sql.Error } {
+    let me = c.me()?
+    let state = two_factor_of(me.id)?
+    let on = state.two_factor_enabled_at is .Some(_)
+    let status = Json.object()
+    status.bool("enabled", on)
+    status.maybe_int("enabledAt", state.two_factor_enabled_at)
+    status.int("recoveryCodesRemaining", if on { codes_left(me.id)? } else { 0 })
+    done("OK", "{\"twoFactor\":${(move status).done()}}")
+}
+
+/// Refuses unless the request carries the account's password.
+priv fn confirm_password(c: Ctx, me: Actor, password: str) needs { Runtime, sql.Db } fails { Refusal, sql.Error } {
+    let stored = sql"SELECT password FROM users WHERE id = ${me.id}".scalar_opt<str>()?
+    if password_matches(password, stored) { return }
+    Runtime.log(40, "Security: security_password_confirmation_failed", "{\"userId\":${quoted(me.id)}}")
+    fail refusal(400, "INVALID_PASSWORD", "Password is incorrect")
+}
+
+priv fn password_field(c: Ctx) -> str fails { Refusal } {
+    let form = c.input()
+    let password = form.text("password", TextRule { min: 1, min_message: "Password is required", trim: false })
+    form.check()?
+    password
+}
+
+priv fn setup_two_factor(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let password = password_field(c)?
+    if two_factor_of(me.id)?.two_factor_enabled_at is .Some(_) { fail already_enabled() }
+    confirm_password(c, me, password)?
+    let secret = new_totp_secret()?
+    let _ = sql"UPDATE users SET two_factor_pending_secret = $secret, updated_at = ${Runtime.now()} WHERE id = ${me.id}".exec()?
+    let j = Json.object()
+    j.text("secret", secret)
+    j.text("otpauthUrl", otpauth_url("Venra", me.email, secret))
+    done("Scan the code with your authenticator app", (move j).done())
+}
+
+priv fn already_enabled() -> Refusal { refusal(409, "TWO_FACTOR_ENABLED", "Two-factor authentication is already enabled") }
+
+priv fn codes_answer(message: str, codes: [str]) -> Answer { done(message, "{\"recoveryCodes\":${text_list(codes)}}") }
+
+priv fn enable_two_factor(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let code = form.text("code", code_rule())
+    form.check()?
+    let state = two_factor_of(me.id)?
+    if state.two_factor_enabled_at is .Some(_) { fail already_enabled() }
+    let .Some(secret) = state.two_factor_pending_secret else {
+        fail refusal(409, "TWO_FACTOR_SETUP_REQUIRED", "Start two-factor setup first")
+    }
+    let now = Runtime.now()
+    let .Some(step) = verify_totp(secret, code, now, .None) else {
+        fail invalid("code", ["That code did not match. Check your device clock and try again."])
+    }
+    let codes = new_recovery_codes()?
+    let ids = new_ids(codes.len())?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"UPDATE users SET two_factor_secret = $secret, two_factor_pending_secret = NULL, two_factor_enabled_at = $now, two_factor_last_step = $step, updated_at = $now WHERE id = ${me.id}")?
+        store_codes(tx, me.id, codes, ids, now)?
+    })?
+    Runtime.log(30, "Auth: two_factor_enabled", "{\"userId\":${quoted(me.id)}}")
+    report_self(mut c, me, "auth.two-factor-enabled", "{}")
+    codes_answer("Two-factor authentication enabled", codes)
+}
+
+priv fn need_enabled(user: str) needs { sql.Db } fails { Refusal, sql.Error } {
+    if two_factor_of(user)?.two_factor_enabled_at is .None {
+        fail refusal(409, "TWO_FACTOR_DISABLED", "Two-factor authentication is not enabled")
+    }
+}
+
+priv fn disable_two_factor(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, sql.Error } {
+    let me = c.me()?
+    let password = password_field(c)?
+    need_enabled(me.id)?
+    confirm_password(c, me, password)?
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"UPDATE users SET two_factor_secret = NULL, two_factor_pending_secret = NULL, two_factor_enabled_at = NULL, two_factor_last_step = NULL, updated_at = $now WHERE id = ${me.id}")?
+        let _ = tx.exec(sql"DELETE FROM two_factor_recovery_codes WHERE user_id = ${me.id}")?
+        let _ = tx.exec(sql"DELETE FROM two_factor_challenges WHERE user_id = ${me.id}")?
+    })?
+    Runtime.log(30, "Auth: two_factor_disabled", "{\"userId\":${quoted(me.id)}}")
+    report_self(mut c, me, "auth.two-factor-disabled", "{}")
+    done_plain("Two-factor authentication disabled")
+}
+
+priv fn renew_recovery_codes(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, Trouble, sql.Error } {
+    let me = c.me()?
+    let password = password_field(c)?
+    need_enabled(me.id)?
+    confirm_password(c, me, password)?
+    let codes = new_recovery_codes()?
+    let ids = new_ids(codes.len())?
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () { store_codes(tx, me.id, codes, ids, now)? })?
+    report_self(mut c, me, "auth.recovery-codes-regenerated", "{}")
+    codes_answer("Recovery codes regenerated", codes)
+}

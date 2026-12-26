@@ -1,0 +1,204 @@
+namespace venra
+
+/// How the application runs.
+@derive(Copy, Eq)
+pub enum Mode { Development, Production, Test }
+
+/// Settings read from the environment and from `.env` or `.env.production`.
+pub struct Config {
+    pub mode: Mode = .Development,
+    pub port: u16 = 5555,
+    /// `0` listens on every address of the machine.
+    pub address: u32 = 0,
+    pub app_url: str = "http://localhost:5555",
+    pub db_file: str = "database/dev.sqlite3",
+    pub log_level: i64 = 20,
+    pub log_pretty: bool = false,
+    pub rate_max: u64 = 600,
+    pub rate_window_ms: i64 = 900_000,
+    pub sensitive_max: u64 = 10,
+    pub sensitive_window_ms: i64 = 60_000,
+    pub lockout_attempts: u64 = 5,
+    pub lockout_window_ms: i64 = 900_000,
+    pub max_json_bytes: u64 = 1_048_576,
+    pub trust_proxy: bool = false,
+    pub proxy_hops: u64 = 1,
+    pub backup_hours: i64 = 0,
+    pub backup_keep: u64 = 7,
+    pub backup_dir: str = "database/backups",
+    /// Folder with the built frontend.
+    pub web_dir: str = "web",
+    /// Folder for uploaded files.
+    pub storage_dir: str = "storage",
+    /// Tasks that run password hashing and other heavy routes.
+    pub workers: u64 = 4,
+}
+
+/// Whether cookies are `Secure`, HSTS is sent and errors stay short.
+pub fn Config.production(c: Config) -> bool { c.mode == .Production }
+
+/// Variables as the application sees them: the real environment first, then the `.env` file.
+pub struct Vars { priv values: Map<str, str>, priv problems: Vec<str> }
+
+priv fn unquoted(raw: str) -> str {
+    let value = trimmed(raw)
+    let b: [u8] = value
+    if b.len >= 2 && (b[0] == 34 || b[0] == 39) {
+        for i in 1u64..b.len {
+            if b[i] == b[0] {
+                let inner: view str = value[1..i]
+                return inner.to_owned()
+            }
+        }
+    }
+    let at = std.text.find(value, " #") ?? value.len()
+    let kept: view str = value[0..at]
+    trimmed(kept)
+}
+
+/// Reads `NAME=value` lines. Blank lines and `#` comments are skipped.
+pub fn Vars.parse(text: str) -> Vars {
+    let values: Map<str, str> = Map.new()
+    for line in text.lines() {
+        let entry = trimmed(line)
+        if entry.len() == 0 || entry.starts_with("#") { continue }
+        let bare = std.text.strip_prefix(entry, "export ") ?? entry.clone()
+        let at = std.text.find(bare, "=") ?? 0
+        if at == 0 { continue }
+        let name = trimmed(bare[0..at])
+        values.insert(name, unquoted(bare[at + 1..]))
+    }
+    Vars { values: move values, problems: [] }
+}
+
+/// The variable called `name`, unless it is unset or empty.
+pub fn Vars.get(v: Vars, name: str) -> Option<str> {
+    match v.values.get_cloned_str(name) {
+        .Some(x) => if trimmed(x).len() > 0 { .Some(x) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn number(mut v: Vars, name: str, fallback: i64, low: i64, high: i64) -> i64 {
+    let .Some(raw) = v.get(name) else { return fallback }
+    let n = std.text.parse_i64(trimmed(raw)) ?? {
+        v.problems.push("$name: expected a whole number, received \"$raw\"")
+        return fallback
+    }
+    if n < low || n > high {
+        v.problems.push("$name: expected a number from $low to $high, received $n")
+        return fallback
+    }
+    n
+}
+
+priv fn flag(mut v: Vars, name: str, fallback: bool) -> bool {
+    match v.get(name) {
+        .None => fallback,
+        .Some(raw) => {
+            if raw != "true" && raw != "false" { v.problems.push("$name: expected true or false, received \"$raw\"") }
+            raw == "true"
+        }
+    }
+}
+
+priv fn level_number(mut v: Vars, fallback: i64) -> i64 {
+    let .Some(raw) = v.get("LOG_LEVEL") else { return fallback }
+    let names: [str; 6] = ["trace", "debug", "info", "warn", "error", "fatal"]
+    for i in 0u64..6u64 { if names[i] == raw { return (i.to_i64() + 1) * 10 } }
+    v.problems.push("LOG_LEVEL: expected trace, debug, info, warn, error or fatal, received \"$raw\"")
+    fallback
+}
+
+/// An IPv4 address such as `127.0.0.1` as a number, highest part first.
+pub fn parse_ipv4(text: str) -> Option<u32> {
+    let parts = text.split(".")
+    if parts.len() != 4 { return .None }
+    let out: u64 = 0
+    for part in parts {
+        if part.len() == 0 || part.len() > 3 { return .None }
+        let n = std.text.parse_u64(part) ?? 256
+        if n > 255 { return .None }
+        out = out * 256 + n
+    }
+    .Some(out.to_u32())
+}
+
+/// `ip` written as `127.0.0.1`.
+pub fn format_ipv4(ip: u32) -> str {
+    "${ip >> 24}.${(ip >> 16) & 255}.${(ip >> 8) & 255}.${ip & 255}"
+}
+
+/// The file's variables, with the real environment on top.
+priv fn read_vars(path: str) -> Vars needs { std.sys.Fs, std.sys.Env } {
+    let v = Vars.parse(std.sys.Fs.read_text(path) ?? "")
+    for entry in std.sys.Env.vars_bytes() {
+        let name = entry.key.to_str() ?? ""
+        if name.len() > 0 { v.values.insert(name, entry.value.to_str() ?? "") }
+    }
+    v
+}
+
+/// Reads every setting. `.env.production` beside the program means production; otherwise `.env` is read.
+pub fn Config.load() -> (Config, Vars) needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Trouble } {
+    let released = std.sys.Fs.exists(".env.production") ?? false
+    let v = if released { read_vars(".env.production") } else { read_vars(".env") }
+    let mode: Mode = if released { .Production } else {
+        match v.get("NODE_ENV") ?? "development" {
+            "production" => .Production,
+            "test" => .Test,
+            "development" => .Development,
+            other => {
+                v.problems.push("NODE_ENV: expected development, production or test, received \"$other\"")
+                .Development
+            }
+        }
+    }
+    let live = mode == .Production
+    let base = Config {}
+    let port = number(mut v, "PORT", 5555, 1, 65535).to_u16()
+    let host = v.get("HOST") ?? "0.0.0.0"
+    let address = match parse_ipv4(if host == "localhost" { "127.0.0.1" } else { trimmed(host) }) {
+        .Some(ip) => ip,
+        .None => {
+            v.problems.push("HOST: expected an IPv4 address such as 127.0.0.1, received \"$host\"")
+            0
+        }
+    }
+    let url = v.get("APP_URL")
+    if live && url is .None { v.problems.push("APP_URL: required in production") }
+    let config = Config {
+        mode,
+        port,
+        address,
+        app_url: trimmed(url ?? "http://localhost:$port"),
+        db_file: v.get("DB_FILE") ?? (if live { "database/production.sqlite3" } else { "database/dev.sqlite3" }),
+        log_level: level_number(mut v, if live { 30 } else { 20 }),
+        log_pretty: flag(mut v, "LOG_PRETTY", mode == .Development || std.sys.Stdio.is_tty(1)),
+        rate_max: number(mut v, "RATE_LIMIT_MAX", 600, 1, 1_000_000_000).to_u64(),
+        rate_window_ms: number(mut v, "RATE_LIMIT_WINDOW_MS", 900_000, 1, 86_400_000),
+        sensitive_max: number(mut v, "AUTH_RATE_LIMIT_MAX", 10, 1, 1_000_000_000).to_u64(),
+        sensitive_window_ms: number(mut v, "AUTH_RATE_LIMIT_WINDOW_MS", 60_000, 1, 86_400_000),
+        lockout_attempts: number(mut v, "AUTH_LOCKOUT_ATTEMPTS", 5, 1, 1_000_000_000).to_u64(),
+        lockout_window_ms: number(mut v, "AUTH_LOCKOUT_WINDOW_MS", 900_000, 1, 86_400_000),
+        max_json_bytes: number(mut v, "MAX_JSON_BODY_BYTES", 1_048_576, 1, 1_073_741_824).to_u64(),
+        trust_proxy: flag(mut v, "TRUST_PROXY", false),
+        proxy_hops: number(mut v, "TRUST_PROXY_HOPS", 1, 1, 10).to_u64(),
+        backup_hours: number(mut v, "DB_BACKUP_INTERVAL_HOURS", if live { 24 } else { 0 }, 0, 87_600),
+        backup_keep: number(mut v, "DB_BACKUP_KEEP", 7, 1, 100_000).to_u64(),
+        backup_dir: v.get("DB_BACKUP_DIR") ?? base.backup_dir.clone(),
+        web_dir: v.get("WEB_DIR") ?? base.web_dir.clone(),
+        storage_dir: v.get("STORAGE_DIR") ?? base.storage_dir.clone(),
+        workers: number(mut v, "WORKERS", 4, 1, 256).to_u64(),
+    }
+    if v.problems.len() > 0 {
+        let what: str = "Environment validation failed:"
+        for p in v.problems { what.push("\n  - $p") }
+        fail Trouble { what }
+    }
+    let folder = parent_of(config.db_file)
+    if folder.len() > 0 {
+        try { std.sys.Fs.make_dir_all(folder)? } catch { std.sys.IoError { kind, .. } => fail trouble("Cannot create the folder $folder: $kind") }
+    }
+    (move config, move v)
+}

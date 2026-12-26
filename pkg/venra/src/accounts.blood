@@ -1,0 +1,224 @@
+namespace venra
+
+priv const SESSION_MS: i64 = 5_184_000_000
+priv const MAX_SESSIONS: i64 = 10
+priv const TOUCH_MS: i64 = 300_000
+
+/// An account as other features see it.
+@derive(sql.Row, std.Json)
+pub struct Account {
+    pub id: str,
+    pub name: str,
+    pub email: str,
+    pub avatar: Option<str>,
+    pub revision: i64,
+}
+
+/// What saving an account came to.
+pub enum Saved {
+    Updated { account: Account },
+    /// Someone else saved first; this is the stored account.
+    Stale { account: Account },
+    Missing,
+    DuplicateEmail,
+}
+
+/// Changes to an account. Fields left `None` stay as they are.
+pub struct AccountPatch {
+    pub name: Option<str> = .None,
+    pub email: Option<str> = .None,
+    pub avatar: Option<str> = .None,
+    /// Role ids that replace the current ones.
+    pub roles: Option<Vec<str>> = .None,
+    /// The revision the form was opened with.
+    pub revision: Option<i64> = .None,
+}
+
+/// A page of accounts and how many there are in all.
+pub struct AccountPage { pub accounts: Vec<Account>, pub total: i64 }
+
+/// The account with this id.
+pub fn account_by_id(id: str) -> Option<Account> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, email, avatar, revision FROM users WHERE id = $id".query_opt<Account>()?
+}
+
+/// Whether an account uses `email`, whatever its capitals.
+pub fn email_taken(email: str) -> bool needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id FROM users WHERE email = $email COLLATE NOCASE LIMIT 1".scalar_opt<str>()? is .Some(_)
+}
+
+priv fn like_pattern(search: str) -> str {
+    let out: str = "%"
+    for c in search.chars() {
+        if c == 33 || c == 37 || c == 95 { out.push("!") }
+        std.text.push_scalar(mut out, c)
+    }
+    out.push("%")
+    out
+}
+
+/// Accounts, newest first, whose name or email contains `search`.
+pub fn list_accounts(page: i64, limit: i64, search: str) -> AccountPage needs { sql.Db } fails { sql.Error } {
+    let like = like_pattern(search)
+    let filter = if search.len() == 0 { sql"" } else { sql"WHERE name LIKE $like ESCAPE '!' OR email LIKE $like ESCAPE '!'" }
+    let total = sql"SELECT count(*) FROM users $filter".scalar<i64>()?
+    let offset = (page - 1) * limit
+    let accounts = sql"SELECT id, name, email, avatar, revision FROM users $filter ORDER BY created_at DESC LIMIT $limit OFFSET $offset".query_as<Account>()?
+    AccountPage { accounts, total }
+}
+
+/// Creates an account. Returns `None` when the email is taken.
+pub fn create_account(name: str, email: str, password_hash: str, roles: Option<Vec<str>>, temporary: bool = false) -> Option<Account>
+    needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let id = new_id()?
+    let now = Runtime.now()
+    let must_change: i64 = if temporary { 1 } else { 0 }
+    let chosen: Vec<str> = roles.clone() ?? []
+    let ids = new_ids(chosen.len())?
+    let made = try sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"INSERT INTO users (id, name, email, password, must_change_password, created_at, updated_at) VALUES ($id, $name, $email, $password_hash, $must_change, $now, $now)")?
+        if chosen.len() > 0 { set_user_roles(tx, id, chosen, ids, now)? }
+    })
+    match made {
+        .Ok(_) => {}
+        .Err(.UniqueViolation) => { return .None }
+        .Err(e) => { fail e }
+    }
+    if chosen.len() > 0 { publish("auth.roles-changed")? }
+    account_by_id(id)?
+}
+
+/// Saves changes to an account and tells its browsers. With a `revision`, only while nobody else saved.
+pub fn update_account(id: str, patch: AccountPatch) -> Saved needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let now = Runtime.now()
+    let ids = new_ids(match patch.roles { .Some(r) => r.len(), .None => 0 })?
+    let sets = sql.join_queries([
+        sql.opt(patch.name, |v| sql"name = $v, "),
+        sql.opt(patch.email, |v| sql"email = $v, "),
+        sql.opt(patch.avatar, |v| sql"avatar = $v, "),
+    ], "")
+    let guard = sql.opt(patch.revision, |v| sql" AND revision = $v")
+    let result = try sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let changed = tx.exec(sql"UPDATE users SET ${sets}revision = revision + 1, updated_at = $now WHERE id = $id$guard")?
+        if changed > 0 && patch.roles is .Some(roles) { set_user_roles(tx, id, roles, ids, now)? }
+        changed
+    })
+    let changed: i64 = match result {
+        .Ok(n) => n,
+        .Err(.UniqueViolation) => { return .DuplicateEmail }
+        .Err(e) => { fail e }
+    }
+    let .Some(account) = account_by_id(id)? else { return .Missing }
+    if changed == 0 { return .Stale { account } }
+    publish_to("auth.account-changed", [id.clone()])?
+    if patch.roles is .Some(_) { publish("auth.roles-changed")? }
+    .Updated { account }
+}
+
+/// Gives an account a temporary password and signs it out everywhere.
+pub fn reset_password(id: str, password_hash: str) -> Option<Account> needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let now = Runtime.now()
+    let changed = sql.tx_write(|mut tx: sql.Tx| -> i64 {
+        let n = tx.exec(sql"UPDATE users SET password = $password_hash, must_change_password = 1, updated_at = $now WHERE id = $id")?
+        if n > 0 { let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $id")? }
+        n
+    })?
+    if changed == 0 { return .None }
+    sessions_changed([id.clone()])?
+    account_by_id(id)?
+}
+
+/// Deletes accounts with their sessions, roles and codes.
+pub fn delete_accounts(ids: [str]) -> i64 needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    if ids.len == 0 { return 0 }
+    let n = sql"DELETE FROM users WHERE id IN ${sql.list(ids)}".exec()?
+    sessions_changed(ids)?
+    if n > 0 { publish("auth.roles-changed")? }
+    n
+}
+
+@derive(sql.Row)
+priv struct StoredUser { id: str, name: str, email: str, avatar: Option<str>, password: str }
+
+priv fn user_by_email(email: str) -> Option<StoredUser> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, email, avatar, password FROM users WHERE email = $email".query_opt<StoredUser>()?
+}
+
+priv fn user_by_id(id: str) -> Option<StoredUser> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, name, email, avatar, password FROM users WHERE id = $id".query_opt<StoredUser>()?
+}
+
+@derive(sql.Row)
+priv struct SessionUser {
+    id: str,
+    name: str,
+    email: str,
+    avatar: Option<str>,
+    must_change_password: i64,
+    last_seen_at: Option<i64>,
+}
+
+/// The account a session id belongs to, while the session is valid.
+pub fn find_actor(session: str) -> Option<Actor> needs { sql.Db, Runtime } fails { sql.Error } {
+    if session.len() == 0 { return .None }
+    let now = Runtime.now()
+    let found = sql"SELECT u.id, u.name, u.email, u.avatar, u.must_change_password, s.last_seen_at FROM sessions s INNER JOIN users u ON s.user_id = u.id WHERE s.id = $session AND s.expires_at > $now".query_opt<SessionUser>()?
+    let .Some(u) = found else { return .None }
+    let due = match u.last_seen_at { .Some(at) => now - at >= TOUCH_MS, .None => true }
+    if due { let _ = sql"UPDATE sessions SET last_seen_at = $now WHERE id = $session".exec()? }
+    .Some(Actor {
+        id: u.id.clone(),
+        name: u.name.clone(),
+        email: u.email.clone(),
+        avatar: u.avatar.clone(),
+        must_change_password: u.must_change_password == 1,
+        session: session.clone(),
+    })
+}
+
+/// Tells the accounts' browsers that their sessions changed, and ends streams of ended sessions.
+priv fn sessions_changed(users: [str]) needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    recheck_streams(users)?
+    publish_to("auth.sessions-changed", users)?
+}
+
+/// Signs `user` in and returns the new session id. The oldest sessions past ten end.
+priv fn start_session(user: str, ip: str, agent: Option<str>) -> str needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let id = new_id()?
+    let handle = std.enc.hex_str(Runtime.random(16)?)
+    let now = Runtime.now()
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"INSERT INTO sessions (id, handle, user_id, user_agent, ip_address, expires_at, created_at, last_seen_at) VALUES ($id, $handle, $user, $agent, $ip, ${now + SESSION_MS}, $now, $now)")?
+        let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $user AND id NOT IN (SELECT id FROM sessions WHERE user_id = $user ORDER BY created_at DESC, rowid DESC LIMIT $MAX_SESSIONS)")?
+    })?
+    sessions_changed([user.clone()])?
+    id
+}
+
+/// Ends one session.
+priv fn end_session(session: str) needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    if session.len() == 0 { return }
+    let owner = find_actor(session)?
+    let _ = sql"DELETE FROM sessions WHERE id = $session".exec()?
+    if owner is .Some(a) { sessions_changed([a.id])? }
+}
+
+/// The account `setup` creates.
+pub struct FirstAdmin { pub name: str, pub email: str, pub password: str, pub temporary: bool }
+
+/// Creates the first administrator, unless there is one. Returns the administrator's email and
+/// whether it is new.
+pub fn ensure_admin(admin: FirstAdmin) -> (str, bool) needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+    let existing = administrators()?
+    if existing.len() > 0 {
+        let .Some(user) = user_by_id(existing[0].id)? else { fail trouble("The administrator disappeared during setup") }
+        return (user.email.clone(), false)
+    }
+    if email_taken(admin.email)? { fail trouble("A non-admin account with email \"${admin.email}\" already exists.") }
+    let hash = hash_password(admin.password)?
+    let .Some(role) = sql"SELECT id FROM roles WHERE slug = $ADMIN_ROLE".scalar_opt<str>()? else { fail trouble("No admin role exists") }
+    if create_account(admin.name, admin.email, hash, .Some([role]), admin.temporary)? is .None {
+        fail trouble("Could not create the administrator ${admin.email}")
+    }
+    (admin.email.clone(), true)
+}

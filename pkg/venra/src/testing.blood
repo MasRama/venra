@@ -1,0 +1,57 @@
+namespace venra
+
+/// Settings for tests: nothing is logged and no `.env` file is read.
+pub fn test_config() -> Config { Config { mode: .Test } }
+
+/// Readies the application for a test: checks what the features declare, then creates the database.
+/// Call it first, inside the same layers `main` stacks.
+pub fn try_out() needs { Feature, Runtime, sql.Db } fails { sql.Error, Trouble } { update_database(assemble()?)? }
+
+/// A browser in a test. Its requests take the whole way through the application: router, limits,
+/// CSRF, access rules and features. Only the network is left out.
+pub struct Client { priv session: str, pub id: str }
+
+/// Someone who is not signed in.
+pub fn visitor() -> Client { Client { session: "", id: "" } }
+
+/// A new account that holds exactly these permissions, signed in.
+pub fn account_with(name: str, permissions: [str]) -> Client needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let known = permission_ids(permissions)?
+    if known.len() != permissions.len { fail trouble("A permission given to \"$name\" is not declared by any feature") }
+    let role = new_id()?
+    let now = Runtime.now()
+    let ids = new_ids(known.len())?
+    sql.tx_write(|mut tx: sql.Tx| -> () {
+        let _ = tx.exec(sql"INSERT INTO roles (id, name, slug, created_at, updated_at) VALUES ($role, $name, $role, $now, $now)")?
+        set_role_permissions(tx, role, known, ids, now)?
+    })?
+    enter_as(name, role)?
+}
+
+/// A new administrator, signed in.
+pub fn administrator() -> Client needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let .Some(role) = sql"SELECT id FROM roles WHERE slug = $ADMIN_ROLE".scalar_opt<str>()? else { fail trouble("Call venra.try_out() first") }
+    enter_as("Admin", role)?
+}
+
+priv fn enter_as(name: str, role: str) -> Client needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let email = "${new_id()?}@test.invalid"
+    let .Some(account) = create_account(name, email, "no password", .Some([role.clone()]))? else { fail trouble("The test account already exists") }
+    Client { session: start_session(account.id, "127.0.0.1", .None)?, id: account.id.clone() }
+}
+
+/// Sends a request with a JSON body, or without one when `body` is empty.
+pub fn Client.send(c: Client, method: http.Method, path: str, body: str = "") -> http.TestRes
+    needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+    let req = http.TestReq.new(method, path).header("X-CSRF-Token", "test")
+    let cookies: str = "$CSRF_COOKIE=test"
+    if c.session.len() > 0 { cookies.push("; $SESSION_COOKIE=${c.session}") }
+    req = (move req).header("Cookie", cookies)
+    if body.len() > 0 { req = (move req).body_json(body) }
+    provide { Connections.Memory, Web(Runtime.config()) } { http.call_exchange(req) }
+}
+
+/// Sends a `GET` request.
+pub fn Client.get(c: Client, path: str) -> http.TestRes needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+    c.send(.Get, path)?
+}

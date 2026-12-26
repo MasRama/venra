@@ -1,0 +1,185 @@
+namespace venra
+
+/// The feature's database changes, oldest first. Never edit one that has been released; add a new one.
+pub fn auth_migrations() -> Vec<(str, str)> {
+    [
+        ("202609030001_create_users.sql", r#"CREATE TABLE users (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT,
+  email TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL,
+  avatar TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+"#),
+        ("202609030002_create_sessions.sql", r#"CREATE TABLE sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  user_agent TEXT,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_sessions_user_id ON sessions (user_id);
+CREATE INDEX idx_sessions_expires_at ON sessions (expires_at);
+"#),
+        ("202609030003_create_roles.sql", r#"CREATE TABLE roles (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  description TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+"#),
+        ("202609030004_create_permissions.sql", r#"CREATE TABLE permissions (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  slug TEXT UNIQUE NOT NULL,
+  resource TEXT NOT NULL,
+  action TEXT NOT NULL,
+  description TEXT,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+"#),
+        ("202609030005_create_role_permissions.sql", r#"CREATE TABLE role_permissions (
+  id TEXT PRIMARY KEY NOT NULL,
+  role_id TEXT NOT NULL,
+  permission_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (role_id, permission_id),
+  FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE CASCADE,
+  FOREIGN KEY (permission_id) REFERENCES permissions (id) ON DELETE CASCADE
+);
+"#),
+        ("202609030006_create_user_roles.sql", r#"CREATE TABLE user_roles (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  role_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (user_id, role_id),
+  FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE,
+  FOREIGN KEY (role_id) REFERENCES roles (id) ON DELETE CASCADE
+);
+"#),
+        ("202609030009_harden_access_permissions.sql", r#"INSERT INTO permissions (id, name, slug, resource, action, description, created_at, updated_at)
+VALUES (
+  'venra-permission-users-reset-password',
+  'Reset User Passwords',
+  'users.reset-password',
+  'users',
+  'reset-password',
+  'Reset another account password and revoke its active sessions',
+  1704067200000,
+  1704067200000
+)
+ON CONFLICT (slug) DO NOTHING;
+
+INSERT INTO role_permissions (id, role_id, permission_id, created_at)
+SELECT
+  'venra-role-permission:admin:users.reset-password',
+  roles.id,
+  permissions.id,
+  1704067200000
+FROM roles
+JOIN permissions ON permissions.slug = 'users.reset-password'
+WHERE roles.slug = 'admin'
+ON CONFLICT (role_id, permission_id) DO NOTHING;
+
+DELETE FROM permissions WHERE slug IN ('settings.view', 'settings.edit');
+
+DELETE FROM role_permissions
+WHERE role_id IN (SELECT id FROM roles WHERE slug = 'user')
+  AND permission_id IN (SELECT id FROM permissions WHERE slug = 'users.view');
+"#),
+        ("202609030010_require_user_name.sql", r#"UPDATE users SET name = email WHERE name IS NULL;
+
+CREATE TRIGGER users_name_required_insert
+BEFORE INSERT ON users
+FOR EACH ROW
+WHEN NEW.name IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'users.name must not be null');
+END;
+
+CREATE TRIGGER users_name_required_update
+BEFORE UPDATE OF name ON users
+FOR EACH ROW
+WHEN NEW.name IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'users.name must not be null');
+END;
+"#),
+        ("202609030011_require_bootstrap_password_change.sql", r#"ALTER TABLE users
+ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0
+CHECK (must_change_password IN (0, 1));
+"#),
+        ("202610080001_track_session_devices.sql", r#"-- Sessions become per-device records the account owner can list and revoke.
+-- The cookie token (id) is never exposed; `handle` is the public identifier.
+ALTER TABLE sessions ADD COLUMN handle TEXT;
+ALTER TABLE sessions ADD COLUMN ip_address TEXT;
+ALTER TABLE sessions ADD COLUMN last_seen_at INTEGER;
+
+UPDATE sessions
+SET handle = lower(hex(randomblob(16))),
+    last_seen_at = created_at
+WHERE handle IS NULL;
+
+CREATE UNIQUE INDEX idx_sessions_handle ON sessions (handle);
+"#),
+        ("202610080002_create_two_factor.sql", r#"-- TOTP two-factor authentication. A pending secret exists only between setup
+-- and confirmation; `two_factor_last_step` rejects replay of an accepted code.
+ALTER TABLE users ADD COLUMN two_factor_secret TEXT;
+ALTER TABLE users ADD COLUMN two_factor_pending_secret TEXT;
+ALTER TABLE users ADD COLUMN two_factor_enabled_at INTEGER;
+ALTER TABLE users ADD COLUMN two_factor_last_step INTEGER;
+
+CREATE TABLE two_factor_recovery_codes (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  code_hash TEXT NOT NULL,
+  used_at INTEGER,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_two_factor_recovery_codes_user_id ON two_factor_recovery_codes (user_id);
+
+-- A password-verified sign-in waiting for its second factor. The id is held
+-- only in an HttpOnly cookie; attempts are bounded per challenge.
+CREATE TABLE two_factor_challenges (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL,
+  user_agent TEXT,
+  ip_address TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  FOREIGN KEY (user_id) REFERENCES users (id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_two_factor_challenges_expires_at ON two_factor_challenges (expires_at);
+"#),
+        ("202610090001_track_edit_revisions.sql", r#"-- Each edit of an account or a role raises its revision. An update names the
+-- revision it was based on and applies only while that is still current, so
+-- an edit made from stale data is refused instead of silently replacing a
+-- newer one.
+ALTER TABLE users ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE roles ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+"#),
+        ("202612140001_index_users_created_at.sql", r#"-- The account directory lists the newest accounts first. Without this index
+-- every page read sorted the whole users table.
+CREATE INDEX idx_users_created_at ON users (created_at);
+"#),
+        ("202612160001_index_access_lookups.sql", r#"-- Role-driven lookups (role member counts, administrator checks, role deletion
+-- cascades), case-insensitive email checks, and per-user two-factor challenge
+-- replacement scanned whole tables without these indexes.
+CREATE INDEX idx_user_roles_role_id ON user_roles (role_id, user_id);
+CREATE INDEX idx_users_lower_email ON users (email COLLATE NOCASE);
+CREATE INDEX idx_two_factor_challenges_user_id ON two_factor_challenges (user_id);
+"#),
+    ]
+}

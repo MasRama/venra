@@ -1,0 +1,40 @@
+namespace venra
+
+/// What is known about each open connection: the address behind it, and a request whose head was
+/// already checked while its body was still arriving.
+pub shareable service Connections {
+    fn note(token: u64, ip: u32);
+    fn address(token: u64) -> u32;
+    fn keep(token: u64, pass: Pass);
+    /// Takes back the pass kept for this connection, if any.
+    fn take(token: u64) -> Option<Pass>;
+}
+
+priv struct Known { ips: Map<u64, u32>, passes: Map<u64, Pass> }
+
+/// Keeps connections in memory. Tokens are reused, so it never grows past the connection limit.
+pub layer Connections.Memory: Connections {
+    let table: std.sync.Mutex<Known> = std.sync.Mutex.new(Known { ips: Map.new(), passes: Map.new() })
+
+    fn note(token: u64, ip: u32) {
+        table.with { mut t =>
+            t.ips.insert(token, ip)
+            let _ = t.passes.remove(token)
+        }
+    }
+    fn address(token: u64) -> u32 { table.with { mut t => t.ips.get(token) ?? 0 } }
+    fn keep(token: u64, pass: Pass) { table.with { mut t => t.passes.insert(token, pass.clone()) } }
+    fn take(token: u64) -> Option<Pass> { table.with { mut t => t.passes.remove(token) } }
+}
+
+/// Notes the address of every connection as the server starts to watch it.
+pub layer Connections.Watch: std.sys.Poll needs { std.sys.Poll, std.os.Libc, Connections } {
+    fn register(mut p: std.sys.Poller, fd: i32, token: std.sys.Token, interest: std.sys.Interest) fails { std.sys.IoError } {
+        std.sys.Poll.register(mut p, fd, token, interest)?
+        let f = std.os.from_raw(fd)
+        let ip = std.os.peer_addr(f) ?? 0
+        let _ = std.os.into_raw(move f)
+        if ip != 0 { Connections.note(token.raw, ip) }
+    }
+    ..
+}

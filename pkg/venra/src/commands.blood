@@ -1,0 +1,180 @@
+namespace venra
+
+priv const HELP: str = """
+Usage: <program> [command]
+
+  serve     Update the database and start the server (default)
+  migrate   Update the database, then stop
+  setup     Update the database and create the first administrator
+  backup    Copy the database to the backup folder
+  routes    List every route and who may call it
+  doctor    Check the application and its surroundings
+  help      Show this text
+
+Settings come from the environment and .env, or .env.production beside the program.
+"""
+
+/// Database options every application uses.
+pub fn database_options() -> sql.sqlite.OpenOptions { sql.sqlite.OpenOptions { busy_ms: 5000 } }
+
+/// Collects what every feature declares and refuses an application with mistakes in it.
+priv fn assemble() -> App needs { Feature, Runtime } fails { Trouble } {
+    let app = App {}
+    Feature.declare(mut app)
+    app.review()
+    if app.problems.len() > 0 {
+        let what: str = "The application has mistakes:"
+        for p in app.problems { what.push("\n  - $p") }
+        fail Trouble { what }
+    }
+    Runtime.install(app.clone())
+    app
+}
+
+/// Applies migrations and creates the permissions and roles features declared.
+priv fn update_database(app: App) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let report = migrate(app.migrations)?
+    let j = Json.object()
+    j.texts("applied", report.applied)
+    j.int("skipped", report.skipped.to_i64())
+    Runtime.log(30, "Database migrations ready", (move j).done())
+    seed_roles()?
+    Runtime.log(30, "Permissions ready", "{\"changed\":${sync_permissions(app)?}}")
+    Runtime.log(30, "Roles ready", "{\"created\":${sync_roles(app)?}}")
+}
+
+priv fn say(line: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$line\n") ?? () }
+
+/// Creates the first administrator from `VENRA_ADMIN_NAME`, `VENRA_ADMIN_EMAIL` and `VENRA_ADMIN_PASSWORD`.
+priv fn setup() needs { Runtime, sql.Db, std.sys.Stdio } fails { sql.Error, Trouble } {
+    let chosen = Runtime.env("VENRA_ADMIN_PASSWORD") ?? ""
+    if chosen.len() > 0 && text_length(chosen) < 8 { fail trouble("VENRA_ADMIN_PASSWORD must be at least 8 characters") }
+    if chosen.len() == 0 && Runtime.config().production() {
+        fail trouble("Set VENRA_ADMIN_PASSWORD before running setup in production")
+    }
+    let admin = FirstAdmin {
+        name: Runtime.env("VENRA_ADMIN_NAME") ?? "Admin",
+        email: Runtime.env("VENRA_ADMIN_EMAIL") ?? "admin@venra.local",
+        password: if chosen.len() > 0 { chosen.clone() } else { "admin12345" },
+        temporary: chosen.len() == 0,
+    }
+    let (email, created) = ensure_admin(admin)?
+    if !created {
+        say("An administrator already exists: $email")
+        return
+    }
+    say("Administrator created: $email")
+    if admin.temporary { say("Temporary password: ${admin.password} (you choose a new one at the first sign-in)") }
+}
+
+priv fn access_word(access: Access) -> str {
+    match access {
+        .Public => "public",
+        .SignedIn => "signed in",
+        .Permission { slug } => slug.clone(),
+        .PermissionOrSelf { slug } => "$slug or self",
+        .Administrator => "administrator",
+    }
+}
+
+priv fn padded(text: str, width: u64) -> str {
+    if text.len() >= width { text.clone() } else { "$text${std.text.repeat(" ", width - text.len())}" }
+}
+
+priv fn show_routes(app: App) needs { std.sys.Stdio } {
+    let width: u64 = 0
+    for r in app.routes { if r.path.len() > width { width = r.path.len() } }
+    for r in app.routes {
+        let marks: str = ""
+        if r.sensitive { marks.push("  strict limit") }
+        if r.heavy { marks.push("  worker") }
+        say("${padded(method_word(r.method), 7)} ${padded(r.path, width)}  ${access_word(r.access)}$marks")
+    }
+}
+
+/// Checks what `serve` relies on; returns how many things are wrong.
+priv fn doctor(app: App) -> u64 needs { Runtime, sql.Db, std.sys.Fs, std.sys.Stdio } {
+    let config = Runtime.config()
+    let wrong: u64 = 0
+    say("ok     ${app.features.len()} features, ${app.routes.len()} routes, ${app.permissions.len()} permissions, ${app.migrations.len()} migrations")
+    let behind = outstanding(app.migrations) ?? app.migrations.len()
+    if behind == 0 { say("ok     database ${config.db_file} is up to date") } else {
+        say("wrong  database ${config.db_file} misses $behind migrations: run migrate")
+        wrong = wrong + 1
+    }
+    if std.sys.Fs.exists("${config.web_dir}/index.html") ?? false { say("ok     frontend in ${config.web_dir}") } else {
+        say("wrong  no index.html in ${config.web_dir}: put the frontend build there")
+        wrong = wrong + 1
+    }
+    if config.production() && !config.app_url.starts_with("https://") {
+        say("wrong  APP_URL is ${config.app_url}: sign-in cookies need https in production")
+        wrong = wrong + 1
+    }
+    wrong
+}
+
+bundle Everything = {
+    Feature, Runtime, sql.Db, http.SseHub, std.tasks.Tasks,
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env,
+}
+
+priv fn perform(command: str) -> u8 needs { Everything, std.sys.Poll, std.os.Libc } fails { Trouble, sql.Error, std.sys.IoError } {
+    let app = assemble()?
+    match command {
+        "routes" => show_routes(app),
+        "doctor" => {
+            if doctor(app) > 0 { return 1 }
+        }
+        "migrate" => update_database(app)?,
+        "setup" => {
+            update_database(app)?
+            setup()?
+        }
+        "backup" => {
+            let config = Runtime.config()
+            say("${config.backup_dir}/${write_backup(config.backup_dir, "manual")?}")
+        }
+        _ => {
+            let config = Runtime.config()
+            if config.production() && !std.sys.Fs.exists("${config.web_dir}/index.html")? {
+                fail trouble("The frontend is missing: no index.html in \"${config.web_dir}\".")
+            }
+            update_database(app)?
+            provide { Connections.Memory, Connections.Watch } {
+                try { listen()? } catch {
+                    std.sys.IoError { path, kind } => fail trouble("Cannot listen on port ${config.port}: $kind $path"),
+                    http.WorkerLimitExceeded { .. } => fail trouble("Too many workers: ${config.workers}"),
+                    e => fail trouble("Routes clash: $e"),
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Runs the application: reads the command line, then serves, migrates, sets up or reports.
+/// Returns the exit status for `main`.
+pub fn run() -> u8 needs { Everything, std.sys.Poll, std.os.Libc } {
+    let args = std.os.args()
+    let command = args.get_cloned(0) ?? "serve"
+    if command == "help" || command == "--help" || command == "-h" {
+        say(trimmed(HELP))
+        return 0
+    }
+    let known: Vec<str> = ["serve", "migrate", "setup", "backup", "routes", "doctor"]
+    if !known.contains(command) {
+        std.sys.Stdio.eprintln("Unknown command \"$command\".\n\n${trimmed(HELP)}")
+        return 2
+    }
+    try { perform(command)? } catch {
+        Trouble { what } => stopped(what),
+        std.sys.IoError { path, kind } => stopped("Cannot use \"$path\": $kind"),
+        e => stopped("Database: $e"),
+    }
+}
+
+priv fn stopped(what: str) -> u8 needs { Runtime, std.sys.Stdio } {
+    Runtime.log(60, "Venra stopped", "{\"error\":${quoted(what)}}")
+    std.sys.Stdio.eprintln(what)
+    1
+}

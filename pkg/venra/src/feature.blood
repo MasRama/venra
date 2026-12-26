@@ -1,0 +1,171 @@
+namespace venra
+
+/// The signed-in account.
+pub struct Actor {
+    pub id: str,
+    pub name: str,
+    pub email: str,
+    pub avatar: Option<str>,
+    pub must_change_password: bool,
+    /// The session id from the cookie.
+    pub session: str,
+}
+
+/// The body of an answer.
+pub enum Payload {
+    /// JSON, already encoded.
+    Json { text: str },
+    Plain { text: str },
+    File { kind: str, bytes: Vec<u8> },
+    /// Starts a live update stream.
+    Stream,
+}
+
+/// What a route answers with.
+pub struct Answer { pub status: u16, pub payload: Payload }
+
+/// `{ success: true, message, data }`. `data` is JSON.
+pub fn done(message: str, data: str) -> Answer { done_with(200, message, data) }
+
+/// As `done`, with a status such as 201.
+pub fn done_with(status: u16, message: str, data: str) -> Answer {
+    let j = Json.object()
+    j.bool("success", true)
+    j.text("message", message)
+    if data.len() > 0 { j.raw("data", data) }
+    Answer { status, payload: .Json { text: (move j).done() } }
+}
+
+/// `{ success: true, message }` without data.
+pub fn done_plain(message: str) -> Answer { done(message, "") }
+
+/// One request, checked and ready for a feature.
+pub struct Ctx {
+    /// The feature the route belongs to.
+    pub feature: str,
+    /// The route's name from `declare`.
+    pub route: str,
+    pub method: http.Method,
+    pub path: str,
+    pub params: Vec<str>,
+    pub query: Vec<(str, str)>,
+    pub body: Vec<u8>,
+    pub content_type: str,
+    pub cookies: str,
+    pub ip: str,
+    pub user_agent: Option<str>,
+    pub request_id: str,
+    /// The token forms send back in `X-CSRF-Token`.
+    pub csrf: str,
+    pub actor: Option<Actor>,
+    /// Extra response headers.
+    pub headers: Vec<(str, str)>,
+    /// What the route reported so far.
+    priv reports: Vec<Activity> = [],
+}
+
+/// The signed-in account. Refuses with 401 on a public route nobody signed in to.
+pub fn Ctx.me(c: Ctx) -> Actor fails { Refusal } {
+    match c.actor { .Some(a) => a.clone(), .None => fail unauthorized() }
+}
+
+/// The path parameter at `at`, counted from zero.
+pub fn Ctx.param(c: Ctx, at: u64) -> str { c.params.get_cloned(at) ?? "" }
+
+/// A query value. Empty values count as absent.
+pub fn Ctx.ask(c: Ctx, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for pair in c.query { if pair.0 == name && pair.1.len() > 0 { found = .Some(pair.1.clone()) } }
+    found
+}
+
+/// A query value exactly as it was sent; an empty one is present.
+pub fn Ctx.query_value(c: Ctx, name: str) -> Option<str> {
+    let found: Option<str> = .None
+    for pair in c.query { if pair.0 == name && found is .None { found = .Some(pair.1.clone()) } }
+    found
+}
+
+/// A page number or size from the query. Anything unusable becomes `fallback`, and the rest is
+/// kept between 1 and `high`.
+pub fn Ctx.count(c: Ctx, name: str, fallback: i64, high: i64) -> i64 {
+    let raw = trimmed(c.query_value(name) ?? "")
+    let n: i64 = 0
+    let digits: u64 = 0
+    let negative = raw.starts_with("-")
+    for i in 0..raw.len() {
+        let bytes: [u8] = raw
+        let b = bytes[i]
+        if i == 0 && (b == 45 || b == 43) { continue }
+        if b < 48 || b > 57 { break }
+        digits = digits + 1
+        if n < 1_000_000_000_000 { n = n * 10 + (b - 48).to_i64() }
+    }
+    if digits == 0 { return fallback }
+    if negative || n < 1 { 1 } else if n > high { high } else { n }
+}
+
+/// The request's JSON fields.
+pub fn Ctx.input(c: Ctx) -> Input { Input.from_json(c.body) }
+
+/// Adds a response header.
+pub fn Ctx.header(mut c: Ctx, name: str, value: str) { c.headers.push((name.clone(), value.clone())) }
+
+/// The request cookie called `name`.
+pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> {
+    match http.Cookie.get(c.cookies, name) {
+        .Some(v) => if v.len() > 0 { .Some(v) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Sets a cookie browsers send back but scripts cannot read. `max_age` is in seconds; `0` removes it.
+pub fn Ctx.set_cookie(mut c: Ctx, name: str, value: str, path: str, max_age: u64) needs { Runtime } {
+    let options = http.CookieOptions {
+        http_only: true,
+        secure: Runtime.config().production(),
+        path: path.clone(),
+        max_age: .Some(max_age),
+    }
+    if http.Cookie.format(name, value, options) is .Some(line) { c.headers.push(("Set-Cookie", line.clone())) }
+}
+
+/// Something an account did, for the activity log.
+pub struct Activity {
+    /// The declared action, such as `notes.created`.
+    pub action: str,
+    pub resource: str,
+    pub actor: Option<str>,
+    pub target: Option<str>,
+    pub label: Option<str>,
+    /// Extra facts as a JSON object.
+    pub metadata: str = "{}",
+}
+
+/// Reports something an account did. Every feature hears it once the route has answered.
+pub fn Ctx.report(mut c: Ctx, move activity: Activity) { c.reports.push(move activity) }
+
+/// A part of the application: its routes, permissions, tables and upkeep. Features are layers
+/// stacked in `main`; each one answers its own routes and passes everything else along.
+pub service Feature {
+    /// Declares what the feature adds. Call `Feature.declare(mut app)` first.
+    fn declare(mut app: App);
+    /// Answers a route. Pass it on with `Feature.handle(mut c)?` unless `c.feature` is yours.
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error };
+    /// Hears every reported activity.
+    fn observe(activity: Activity) fails { sql.Error, Trouble };
+    /// Runs a declared task. Returns facts for the log as a JSON object, or nothing when idle.
+    fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error };
+}
+
+/// The bottom of the stack.
+pub layer Feature.Base: Feature {
+    fn declare(mut _app: App) {}
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        fail trouble("No feature handled ${c.feature}/${c.route}")
+    }
+    fn observe(_activity: Activity) fails { sql.Error, Trouble } {}
+    fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error } {
+        fail trouble("No feature runs the task $feature/$task")
+    }
+}

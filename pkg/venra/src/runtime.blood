@@ -1,0 +1,333 @@
+namespace venra
+
+/// What a rate limit answered.
+@derive(Copy)
+pub struct Allowance { pub allowed: bool, pub remaining: u64, pub reset_ms: i64 }
+
+/// Someone who has a record open for editing.
+@derive(Eq)
+pub struct Editor { pub room: str, pub key: str, pub id: str, pub name: str, pub expires: i64 }
+
+/// A browser listening for live updates.
+pub struct Listener {
+    pub conn: http.ConnId,
+    pub user: str,
+    pub session: str,
+    pub checked: i64,
+    /// Set once the stream was told to end.
+    pub ending: Option<i64>,
+}
+
+/// What the framework keeps in memory and shares between its tasks: settings, the declared
+/// application, limits, editors and live listeners, plus the clock, randomness, log and files.
+pub shareable service Runtime {
+    fn config() -> Config;
+    /// A variable from the environment or the `.env` file.
+    fn env(name: str) -> Option<str>;
+    /// Milliseconds since 1970.
+    fn now() -> i64;
+    fn random(count: u64) -> Vec<u8> fails { Trouble };
+    /// Writes one log line. `level` is 10 (trace) to 60 (fatal); `fields` is a JSON object.
+    fn log(level: i64, message: str, fields: str);
+
+    fn install(move app: App);
+    fn app() -> App;
+    fn route(at: u64) -> Option<Route>;
+    fn topic(name: str) -> Option<Topic>;
+
+    fn admit(bucket: str, key: str, max: u64, window_ms: i64) -> Allowance;
+    /// Milliseconds until this account or address may sign in again.
+    fn locked_for(email: str, ip: str) -> i64;
+    /// Records a wrong password; returns the lock in milliseconds, or `0`.
+    fn login_failed(email: str, ip: str) -> i64;
+    fn login_passed(email: str);
+
+    /// Returns whether the list of editors changed.
+    fn enter(room: str, key: str, id: str, name: str) -> bool;
+    fn leave(room: str, key: str, id: str) -> bool;
+    fn editors(room: str) -> Vec<Editor>;
+    /// Drops editors who stopped renewing; returns the rooms that changed.
+    fn expire_editors() -> Vec<str>;
+
+    fn listen(conn: http.ConnId, user: str, session: str);
+    fn unlisten(conn: http.ConnId);
+    fn listeners() -> Vec<Listener>;
+    fn mark_checked(conn: http.ConnId, now: i64);
+    fn mark_ending(conn: http.ConnId, now: i64);
+    /// Sends one live event; `false` when the listener is too slow to take it.
+    fn send(conn: http.ConnId, event: str, data: str) -> bool;
+
+    fn put_file(key: str, move bytes: Vec<u8>) fails { Trouble };
+    fn get_file(key: str) -> Option<Vec<u8>>;
+    fn delete_file(key: str) -> bool;
+}
+
+@derive(Copy)
+priv struct Attempts { count: u64, first: i64, locked_until: i64 }
+
+priv struct Memory {
+    app: App,
+    buckets: std.SecureMap<str, Vec<i64>>,
+    swept: i64,
+    attempts: std.SecureMap<str, Attempts>,
+    attempts_swept: i64,
+    editors: Vec<Editor>,
+    listeners: Vec<Listener>,
+}
+
+/// Distinct addresses each in-memory limit remembers. Past it, newcomers are refused.
+priv const MAX_KEYS: u64 = 10_000
+priv const EDITOR_TTL_MS: i64 = 30_000
+
+priv fn new_memory() -> std.sync.Mutex<Memory> needs { std.sys.Random } fails { std.sys.IoError } {
+    let empty = Memory {
+        app: App {},
+        buckets: std.SecureMap.new<str, Vec<i64>>()?,
+        swept: 0,
+        attempts: std.SecureMap.new<str, Attempts>()?,
+        attempts_swept: 0,
+        editors: [],
+        listeners: [],
+    }
+    std.sync.Mutex.new(move empty)
+}
+
+priv fn drop_old(mut times: Vec<i64>, cutoff: i64) {
+    let old: u64 = 0
+    for t in times {
+        if t > cutoff { break }
+        old = old + 1
+    }
+    if old > 0 { times.drop_front(old) }
+}
+
+priv fn admit_in(mut m: Memory, bucket: str, key: str, max: u64, window_ms: i64, now: i64) -> Allowance {
+    let cutoff = now - window_ms
+    let full = "$bucket:$key"
+    if now - m.swept >= window_ms || now < m.swept {
+        m.swept = now
+        // Windows differ per bucket, so only entries idle for a whole day of the longest window go.
+        m.buckets.retain { _k, times => times.len() > 0 && times[times.len() - 1] > now - 86_400_000 }
+    }
+    if !m.buckets.contains_str(full) {
+        if m.buckets.len() >= MAX_KEYS { return Allowance { allowed: false, remaining: 0, reset_ms: window_ms } }
+        m.buckets.insert(full.clone(), [])
+    }
+    let .Some(at) = m.buckets.index_of_str_opt(full) else { return Allowance { allowed: false, remaining: 0, reset_ms: window_ms } }
+    let answer = Allowance { allowed: false, remaining: 0, reset_ms: window_ms }
+    m.buckets.with_value_mut(at) { mut times =>
+        drop_old(mut times, cutoff)
+        let allowed = times.len() < max
+        if allowed { times.push(now) }
+        let oldest = if times.len() > 0 { times[0] } else { now }
+        let reset = oldest + window_ms - now
+        answer = Allowance {
+            allowed,
+            remaining: if allowed { max - times.len() } else { 0 },
+            reset_ms: if reset > 0 { reset } else { 0 },
+        }
+    }
+    answer
+}
+
+priv fn locked_until(m: Memory, key: str) -> i64 {
+    match m.attempts.get_view_str(key) { .Some(a) => a.locked_until, .None => 0 }
+}
+
+priv fn locked_in(m: Memory, email: str, ip: str, now: i64) -> i64 {
+    let a = locked_until(m, "id:$email") - now
+    let b = locked_until(m, "ip:$ip") - now
+    let most = if a > b { a } else { b }
+    if most > 0 { most } else { 0 }
+}
+
+priv fn count_failure(mut m: Memory, key: str, now: i64, window_ms: i64, max: u64) -> bool {
+    if !m.attempts.contains_str(key) { m.attempts.insert(key.clone(), Attempts { count: 0, first: now, locked_until: 0 }) }
+    let .Some(at) = m.attempts.index_of_str_opt(key) else { return true }
+    let locked = false
+    m.attempts.with_value_mut(at) { mut a =>
+        if now - a.first > window_ms {
+            a.count = 0
+            a.first = now
+            a.locked_until = 0
+        }
+        a.count = a.count + 1
+        if a.count >= max {
+            a.locked_until = now + window_ms
+            locked = true
+        }
+    }
+    locked
+}
+
+priv fn failed_in(mut m: Memory, email: str, ip: str, now: i64, window_ms: i64, max: u64) -> i64 {
+    if now - m.attempts_swept >= window_ms || now < m.attempts_swept {
+        m.attempts_swept = now
+        m.attempts.retain { _k, a =>
+            let end = if a.first + window_ms > a.locked_until { a.first + window_ms } else { a.locked_until }
+            now <= end + 60_000
+        }
+    }
+    if m.attempts.len() + 2 > MAX_KEYS && !(m.attempts.contains_str("id:$email") && m.attempts.contains_str("ip:$ip")) { return window_ms }
+    let by_email = count_failure(mut m, "id:$email", now, window_ms, max)
+    let by_ip = count_failure(mut m, "ip:$ip", now, window_ms, max)
+    if by_email || by_ip { window_ms } else { 0 }
+}
+
+priv fn enter_in(mut m: Memory, room: str, key: str, id: str, name: str, now: i64) -> bool {
+    for e in mut m.editors {
+        if e.room == room && e.key == key && e.id == id {
+            let changed = e.name != name || e.expires <= now
+            e.name = name.clone()
+            e.expires = now + EDITOR_TTL_MS
+            return changed
+        }
+    }
+    if m.editors.len() >= MAX_KEYS { return false }
+    m.editors.push(Editor { room: room.clone(), key: key.clone(), id: id.clone(), name: name.clone(), expires: now + EDITOR_TTL_MS })
+    true
+}
+
+priv fn expire_in(mut m: Memory, now: i64) -> Vec<str> {
+    let rooms: Vec<str> = []
+    for e in m.editors { if e.expires <= now && !rooms.contains(e.room) { rooms.push(e.room.clone()) } }
+    if rooms.len() > 0 { m.editors.retain { e => e.expires > now } }
+    rooms
+}
+
+/// Whether `key` is a plain relative path, so it can never leave the storage folder.
+pub fn is_storage_key(key: str) -> bool {
+    if key.len() == 0 || key.len() > 512 { return false }
+    for part in key.split("/") {
+        if part.len() == 0 || part == "." || part == ".." { return false }
+        for c in part.chars() {
+            let ok = c < 128 && (is_alnum(c.to_u8()) || c == 46 || c == 95 || c == 45)
+            if !ok { return false }
+        }
+    }
+    true
+}
+
+priv fn parent_of(path: str) -> str {
+    let at = std.text.rfind(path, "/") ?? 0
+    let dir: view str = path[0..at]
+    dir.to_owned()
+}
+
+priv const LEVELS: [str; 7] = ["", "TRACE", "DEBUG", "INFO", "WARN", "ERROR", "FATAL"]
+
+priv fn log_line(config: Config, level: i64, message: str, fields: str, at: std.time.Timestamp) -> str {
+    let stamp = std.time.format_rfc3339(at)
+    if config.log_pretty {
+        let time: view str = if stamp.len() >= 19 { stamp[11..19] } else { stamp }
+        let rest = if fields == "{}" || fields.len() == 0 { "" } else { " $fields" }
+        return "[$time] ${LEVELS[(level / 10).to_u64()]}: $message$rest\n"
+    }
+    let mode = match config.mode { .Production => "production", .Test => "test", .Development => "development" }
+    let more = if fields.len() > 2 {
+        let inner: view str = fields[1..fields.len() - 1]
+        ",$inner"
+    } else { "" }
+    "{\"level\":$level,\"time\":\"$stamp\",\"env\":\"$mode\"$more,\"msg\":${quoted(message)}}\n"
+}
+
+/// The working runtime. Everything in memory starts empty and is gone after a restart.
+pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
+    needs { std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Fs, http.SseHub } fails { std.sys.IoError } {
+    let memory: std.sync.Mutex<Memory> = new_memory()?
+
+    fn config() -> Config { settings.clone() }
+    fn env(name: str) -> Option<str> { vars.values.get_cloned_str(name) }
+    fn now() -> i64 { wall_ms() }
+    fn random(count: u64) -> Vec<u8> fails { Trouble } {
+        try { std.sys.Random.bytes(count)? } catch { _ => fail trouble("The system gave no random bytes") }
+    }
+    fn log(level: i64, message: str, fields: str) {
+        if level < settings.log_level || settings.mode == .Test { return }
+        std.sys.Stdio.write_out(log_line(settings, level, message, fields, std.sys.Clock.wall())) ?? ()
+    }
+
+    fn install(move app: App) { memory.with { mut m => m.app = move app } }
+    fn app() -> App { memory.with { mut m => m.app.clone() } }
+    fn route(at: u64) -> Option<Route> { memory.with { mut m => m.app.routes.get_cloned(at) } }
+    fn topic(name: str) -> Option<Topic> {
+        memory.with { mut m =>
+            let found: Option<Topic> = .None
+            for t in m.app.topics { if t.name == name { found = .Some(t.clone()) } }
+            found
+        }
+    }
+
+    fn admit(bucket: str, key: str, max: u64, window_ms: i64) -> Allowance {
+        let now = wall_ms()
+        memory.with { mut m => admit_in(mut m, bucket, key, max, window_ms, now) }
+    }
+    fn locked_for(email: str, ip: str) -> i64 {
+        let now = wall_ms()
+        memory.with { mut m => locked_in(m, email, ip, now) }
+    }
+    fn login_failed(email: str, ip: str) -> i64 {
+        let now = wall_ms()
+        memory.with { mut m => failed_in(mut m, email, ip, now, settings.lockout_window_ms, settings.lockout_attempts) }
+    }
+    fn login_passed(email: str) {
+        memory.with { mut m => { let _ = m.attempts.remove("id:$email") } }
+    }
+
+    fn enter(room: str, key: str, id: str, name: str) -> bool {
+        let now = wall_ms()
+        memory.with { mut m => enter_in(mut m, room, key, id, name, now) }
+    }
+    fn leave(room: str, key: str, id: str) -> bool {
+        memory.with { mut m =>
+            let before = m.editors.len()
+            m.editors.retain { e => !(e.room == room && e.key == key && e.id == id) }
+            m.editors.len() != before
+        }
+    }
+    fn editors(room: str) -> Vec<Editor> {
+        let now = wall_ms()
+        memory.with { mut m => m.editors.filter({ e => e.room == room && e.expires > now }) }
+    }
+    fn expire_editors() -> Vec<str> {
+        let now = wall_ms()
+        memory.with { mut m => expire_in(mut m, now) }
+    }
+
+    fn listen(conn: http.ConnId, user: str, session: str) {
+        let now = wall_ms()
+        memory.with { mut m =>
+            m.listeners.push(Listener { conn, user: user.clone(), session: session.clone(), checked: now, ending: .None })
+        }
+    }
+    fn unlisten(conn: http.ConnId) { memory.with { mut m => m.listeners.retain { l => l.conn != conn } } }
+    fn listeners() -> Vec<Listener> { memory.with { mut m => m.listeners.clone() } }
+    fn mark_checked(conn: http.ConnId, now: i64) {
+        memory.with { mut m => for l in mut m.listeners { if l.conn == conn { l.checked = now } } }
+    }
+    fn mark_ending(conn: http.ConnId, now: i64) {
+        memory.with { mut m => for l in mut m.listeners { if l.conn == conn && l.ending is .None { l.ending = .Some(now) } } }
+    }
+    fn send(conn: http.ConnId, event: str, data: str) -> bool {
+        http.SseHub.push_to(conn, http.SseFrame { event: event.clone(), data: data.clone() })
+    }
+
+    fn put_file(key: str, move bytes: Vec<u8>) fails { Trouble } {
+        if !is_storage_key(key) { fail trouble("Invalid storage key \"$key\"") }
+        let path = "${settings.storage_dir}/$key"
+        try {
+            std.sys.Fs.make_dir_all(parent_of(path))?
+            std.sys.Fs.write_atomic(path, bytes)?
+        } catch { std.sys.IoError { path: at, .. } => fail trouble("Could not store \"$at\"") }
+    }
+    fn get_file(key: str) -> Option<Vec<u8>> {
+        if !is_storage_key(key) { return .None }
+        try { .Some(std.sys.Fs.read("${settings.storage_dir}/$key")?) } catch { _ => .None }
+    }
+    fn delete_file(key: str) -> bool {
+        if !is_storage_key(key) { return false }
+        try { std.sys.Fs.remove("${settings.storage_dir}/$key")?; true } catch { _ => false }
+    }
+}
+
+priv fn wall_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
