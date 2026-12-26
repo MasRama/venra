@@ -58,7 +58,7 @@
   }
 
   body::-webkit-scrollbar-thumb {
-    background-color: var(--venra-accent);
+    background-color: var(--venra-line-strong);
     border-radius: 3px;
   }
 }

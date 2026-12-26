@@ -1,4 +1,9 @@
-# Venra
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo-dark.svg">
+    <img src="docs/brand/logo.svg" alt="Venra" height="56">
+  </picture>
+</h1>
 
 A web framework in [Blood](https://github.com/anomalyco/blood): accounts, roles, live updates and SQLite in one program.
 
