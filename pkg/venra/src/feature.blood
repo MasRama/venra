@@ -60,6 +60,8 @@ pub struct Ctx {
     pub body: Vec<u8>,
     pub content_type: str,
     pub cookies: str,
+    /// The host the visitor asked for, in lowercase and with its port if it named one.
+    pub host: str,
     pub ip: str,
     pub user_agent: Option<str>,
     pub request_id: str,
@@ -119,7 +121,8 @@ pub fn Ctx.zone(c: Ctx) -> i64 { std.num.clamp(std.text.parse_i64(c.cookie("zone
 /// The request's JSON fields.
 pub fn Ctx.input(c: Ctx) -> Input { Input.from_json(c.body) }
 
-/// Adds a response header.
+/// Sets a response header, in place of the framework's own and those of `app.header`. An empty value
+/// leaves the header out. Each `Set-Cookie` is kept.
 pub fn Ctx.header(mut c: Ctx, name: str, value: str) { c.headers.push((name.clone(), value.clone())) }
 
 /// The request cookie called `name`.
