@@ -22,6 +22,7 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
         params,
         body: req.body_bytes().to_vec(),
         cookies: header_of(req, "cookie"),
+        host: std.text.ascii_lower_str(header_of(req, "host")),
         csrf: header_of(req, "x-csrf-token"),
         request_id: header_of(req, "x-request-id"),
         forwarded: req.header("x-forwarded-for"),
@@ -44,12 +45,29 @@ priv fn pack(r: Incoming, mut out: Outgoing) {
     out.headers.push(("Vary", "Accept-Encoding"))
 }
 
-/// Every header of the answer: the framework's, the checks' and the feature's.
+/// Headers an answer may carry more than once.
+priv fn repeats(name: str) -> bool { name == "set-cookie" || name == "vary" }
+
+/// Adds `lines`. One that is already there is replaced, and an empty one only taken away.
+priv fn settle(mut all: Vec<(str, str)>, lines: [(str, str)]) {
+    for h in lines {
+        let name = std.text.ascii_lower_str(h.0)
+        if !repeats(name) { all.retain { old => std.text.ascii_lower_str(old.0) != name } }
+        if h.1.len() > 0 { all.push(h.clone()) }
+    }
+}
+
+/// Every header of the answer: the framework's, the application's, the checks' and the feature's.
 priv fn all_headers(pass: Pass, out: Outgoing) -> Vec<(str, str)> needs { Runtime } {
     let all = security_headers(Runtime.config().production())
+    settle(mut all, Runtime.app().headers)
     all.push(("X-Request-Id", pass.request_id.clone()))
     for h in pass.headers { all.push(h.clone()) }
-    for h in out.headers { all.push(h.clone()) }
+    settle(mut all, out.headers)
+    // An answer that caches share must not hand one visitor's token to the others.
+    if all.any({ h => std.text.ascii_lower_str(h.0) == "cache-control" && h.1.starts_with("public") }) {
+        all.retain { h => !(h.0 == "Set-Cookie" && h.1.starts_with("$CSRF_COOKIE=")) }
+    }
     all
 }
 
@@ -135,6 +153,9 @@ priv fn check_early(meta: http.RequestMeta, req: http.Request) -> http.ExchangeH
     .Proceed
 }
 
+/// Routes from this number on are the framework's own.
+priv const FIRST_OWN: u32 = 1_000_000
+
 priv fn add_routes(mut b: http.RouterBuilder) needs { Runtime } fails { http.RouteConflict } {
     let app = Runtime.app()
     // Tests have no worker tasks.
@@ -144,6 +165,8 @@ priv fn add_routes(mut b: http.RouterBuilder) needs { Runtime } fails { http.Rou
         let plan: http.BodyPlan = if workers && route.on_worker() { .Worker {} } else { .Buffer {} }
         b.add_with_plan(route.method, route.path, i.to_u32(), plan)?
     }
+    let own = own_paths()
+    for i in 0..own.len() { b.add_with_plan(.Get, own[i], FIRST_OWN + i.to_u32(), .Buffer {})? }
 }
 
 /// Answers HTTP: the declared routes, health checks and the frontend.
@@ -158,7 +181,7 @@ pub layer Web(settings: Config): http.Exchange needs { Feature, Runtime, sql.Db,
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let path = std.bytes.to_str(req.path()) ?? ""
-        if is_api(path) || meta.route_id != http.NO_ROUTE { serve_api(meta, req) } else { serve_other(site, meta, req) }
+        if is_api(path) || meta.route_id < FIRST_OWN { serve_api(meta, req) } else { serve_other(site, meta, req) }
     }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Runtime.unlisten(meta.conn_id) }
 }

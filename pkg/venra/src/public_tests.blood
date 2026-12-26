@@ -1,0 +1,71 @@
+namespace venra
+
+/// A public site: an address for every post, and an API with keys of its own.
+layer Posts: Feature needs { Feature } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("posts")
+        app.header("Content-Security-Policy", "default-src 'none'")
+        app.header("X-XSS-Protection", "")
+        app.get("/{slug}", "show", .Public)
+        app.post("/api/v1/posts", "add", .Public, RouteOptions { cross_site: true })
+        app.post("/api/posts", "add-here", .Public)
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature != "posts" { return Feature.handle(mut c)? }
+        if c.route == "show" {
+            c.header("Cache-Control", "public, max-age=60")
+            c.header("content-security-policy", "")
+        }
+        done("${c.param(0)} at ${c.host}, signed in: ${c.actor is .Some(_)}", "{}")
+    }
+    ..
+}
+
+test "a public address leaves the framework's own alone, and headers can be replaced" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Posts,
+    } {
+        try_out()?
+        assert visitor().get("/health")?.body_text()? == "{\"status\":\"ok\"}"
+        assert (visitor().get("/venra.js")?.content_type() ?? "").contains("javascript")
+        let api = visitor().get("/api/auth/csrf")?
+        assert api.headers_all("content-security-policy") == ["default-src 'none'"] && !api.has_header("x-xss-protection")
+
+        provide { Connections.Memory, Web(Runtime.config()) } {
+            // Whoever comes without a token gets one, but never in an answer that caches share.
+            let post = http.call_exchange(http.TestReq.new(.Get, "/hello").header("Host", "Blog.Example.com:8080"))
+            assert post.body_text()?.contains("hello at blog.example.com:8080")
+            assert post.headers_all("cache-control") == ["public, max-age=60"]
+            assert !post.has_header("content-security-policy") && !post.has_header("set-cookie")
+            assert http.call_exchange(http.TestReq.new(.Get, "/api/auth/csrf")).has_header("set-cookie")
+        }
+    }
+}
+
+test "an API with keys of its own takes requests from elsewhere, and nobody is signed in there" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Posts,
+    } {
+        try_out()?
+        let admin = administrator()?
+        assert admin.send(.Post, "/api/posts", "{}")?.body_text()?.contains("signed in: true")
+        assert admin.send(.Post, "/api/v1/posts", "{}")?.body_text()?.contains("signed in: false")
+        provide { Connections.Memory, Web(Runtime.config()) } {
+            assert http.call_exchange(http.TestReq.new(.Post, "/api/posts").body_json("{}")).status == 403
+            assert http.call_exchange(http.TestReq.new(.Post, "/api/v1/posts").body_json("{}")).status == 200
+        }
+    }
+}

@@ -9,6 +9,7 @@ pub struct Incoming {
     pub params: Vec<str> = [],
     pub body: Vec<u8> = [],
     pub cookies: str = "",
+    pub host: str = "",
     /// The `X-CSRF-Token` header.
     pub csrf: str = "",
     pub request_id: str = "",
@@ -143,6 +144,10 @@ pub fn check_request(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db }
     if r.route is .Some(route) && route.sensitive {
         if !limit(mut pass, "sensitive", config.sensitive_max, config.sensitive_window_ms) { return pass }
     }
+    if r.route is .Some(route) && route.cross_site {
+        if changes_state(r.method) && length > body_limit(r) { pass.refused = .Some(too_large()) }
+        return pass
+    }
     pass.csrf = csrf_token(r, mut pass)?
     if changes_state(r.method) && !std.crypto.ct_eq(r.csrf, pass.csrf) {
         pass.refused = .Some(refusal(403, "CSRF_INVALID", "Invalid CSRF token"))
@@ -249,6 +254,7 @@ priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
         body: r.body.clone(),
         content_type: r.content_type.clone(),
         cookies: r.cookies.clone(),
+        host: r.host.clone(),
         ip: pass.ip.clone(),
         user_agent: r.user_agent.clone(),
         request_id: pass.request_id.clone(),

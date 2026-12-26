@@ -28,6 +28,7 @@ pub struct Route {
     pub sensitive: bool,
     pub heavy: bool,
     pub stream: bool,
+    pub cross_site: bool,
     pub max_body: u64,
 }
 
@@ -57,6 +58,9 @@ pub struct RouteOptions {
     pub heavy: bool = false,
     /// Answers with `.Stream`: the connection stays open for live updates.
     pub stream: bool = false,
+    /// Takes requests without the CSRF token, such as those of an API that checks a key of its own.
+    /// Nobody is signed in on such a route, whatever cookies the request has.
+    pub cross_site: bool = false,
     /// Largest body in bytes; `0` keeps the application's limit.
     pub max_body: u64 = 0,
 }
@@ -106,6 +110,7 @@ pub struct App {
     pub tasks: Vec<Task> = [],
     pub jobs: Vec<JobType> = [],
     pub migrations: Vec<Migration> = [],
+    pub headers: Vec<(str, str)> = [],
     pub problems: Vec<str> = [],
 }
 
@@ -117,8 +122,16 @@ pub fn App.begin(mut a: App, name: str) {
     a.feature = name.clone()
 }
 
+/// Sets a header of every answer, in place of the framework's own, such as a `Content-Security-Policy`
+/// that lets in a script from elsewhere. An empty value leaves the header out.
+pub fn App.header(mut a: App, name: str, value: str) { a.headers.push((name.clone(), value.clone())) }
+
+/// What the framework answers itself, even where a route such as `/{slug}` would fit.
+priv fn own_paths() -> Vec<str> { ["/health", "/ready", "/venra.js", "/venra.started"] }
+
 /// Declares a route. `name` is what the feature's `handle` receives in `c.route`.
 pub fn App.route(mut a: App, method: http.Method, path: str, name: str, move access: Access, options: RouteOptions = RouteOptions {}) {
+    if own_paths().contains(path) { a.problems.push("$path belongs to the framework.") }
     for r in a.routes {
         if r.method == method && r.path == path { a.problems.push("${method_word(method)} $path is declared twice.") }
         if r.feature == a.feature && r.name == name { a.problems.push("Route name \"$name\" is used twice in ${a.feature}.") }
@@ -132,6 +145,7 @@ pub fn App.route(mut a: App, method: http.Method, path: str, name: str, move acc
         sensitive: options.sensitive,
         heavy: options.heavy,
         stream: options.stream,
+        cross_site: options.cross_site,
         max_body: options.max_body,
     })
 }
