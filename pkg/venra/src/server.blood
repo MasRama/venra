@@ -119,7 +119,7 @@ priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> ht
 
 priv fn browser_script() -> Outgoing needs { Runtime } {
     let development = Runtime.config().mode == .Development
-    let text = if development { "$BROWSER_SCRIPT$RELOAD_SCRIPT" } else { BROWSER_SCRIPT }
+    let text = if development { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT$RELOAD_SCRIPT" } else { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT" }
     let bytes: [u8] = text
     let cache = if development { "no-cache" } else { "public, max-age=3600" }
     Outgoing { status: 200, kind: "text/javascript; charset=utf-8", body: bytes.to_vec(), headers: [("Cache-Control", cache)] }

@@ -18,15 +18,18 @@ priv enum Block {
     If { last: bool },
     Match,
     Case,
+    /// `@if` or `@for` that the browser runs. Its body is read twice, from `from` on: first as the pattern the browser
+    /// copies (`pattern`), then as what the server shows. `earlier` are the conditions of the branches before it.
+    Live { from: u64, line: u64, pattern: bool, head: str, count: str, list: str, earlier: Vec<str>, last: bool },
     /// `start` is where the call's lines begin in the code; `slots` holds each filled slot and its output.
     Wrap { call: str, start: u64, out: u64, slots: Vec<(str, u64)>, line: u64 },
     Slot { name: str, out: u64 },
 }
 
 /// `tags` is how many tags were open where the block began. It must leave as many open.
-priv struct Open { block: Block, line: u64, tags: u64 = 0 }
+priv struct Open { block: Block, line: u64, tags: u64 = 0, roots: u64 = 0 }
 
-/// `held` tells that a `@state` belongs to it.
+/// `held` tells that something ends with it, so its closing tag has to be there.
 priv struct Tag { name: str, line: u64, held: bool = false }
 
 /// The code written so far, and the HTML not yet written to it.
@@ -37,15 +40,21 @@ priv struct Writer {
     states: Vec<Held> = [],
     /// `@state` was read, and its element comes next.
     waiting: bool = false,
+    /// How many patterns for the browser are being written. Nothing live has a value in them.
+    patterns: u64 = 0,
+    /// Where the next line starts, and where to go on instead when the body of a live block is read again.
+    next: u64 = 0, again: Option<(u64, u64)> = .None,
+    /// `@computed` and `@fn` of the element that comes next.
+    computed: Vec<(str, Live)> = [], functions: Vec<(str, Live)> = [],
     /// The tag being read: its attributes, the fixed `type`, and what `/venra.js` needs to know.
-    attrs: Vec<str> = [], kind: str = "", shows: Vec<(str, Live)> = [], events: Vec<(str, Live)> = [], bound: str = "",
+    attrs: Vec<str> = [], kind: str = "", shows: Vec<(str, Live)> = [], events: Vec<(str, Live)> = [], bound: Option<Live> = .None,
     /// The attribute being read, for the case that a state is in it.
-    value: Vec<Live> = [], fixed: str = "",
+    value: Vec<Live> = [], fixed: str = "", moving: bool = false,
 }
 
-/// Every state that can be used here.
-priv fn known_states(w: Writer) -> Vec<str> {
-    let out: Vec<str> = []
+/// Every name the browser knows here.
+priv fn known_names(w: Writer) -> Vec<Name> {
+    let out: Vec<Name> = []
     for held in w.states { for name in held.names { out.push(name.clone()) } }
     out
 }
@@ -146,6 +155,12 @@ priv fn Writer.count_tag(mut w: Writer, s: Scan, slash: bool) fails { Mistake } 
         w.tags.truncate(w.tags.len() - 1)
         return
     }
+    let root = one_item(w) && w.tags.len() == floor(w)
+    if root {
+        let top = w.open.len() - 1
+        w.open[top].roots = w.open[top].roots + 1
+        if w.open[top].roots > 1 { fail mistake(ONE_ITEM) }
+    }
     if one_of(EMPTY_TAGS, s.tag) { return }
     if slash {
         let drawing = s.tag == "svg" || s.tag == "math"
@@ -153,8 +168,13 @@ priv fn Writer.count_tag(mut w: Writer, s: Scan, slash: bool) fails { Mistake } 
         if drawing { return }
         fail mistake("<${s.tag}/> does not close itself in HTML. Write <${s.tag}></${s.tag}>.")
     }
-    w.tags.push(Tag { name: s.tag.clone(), line: w.line, held: w.waiting })
+    w.tags.push(Tag { name: s.tag.clone(), line: w.line, held: w.waiting || root })
 }
+
+priv const ONE_ITEM: str = "The browser repeats one element for each item, so exactly one has to stand in this @for"
+
+/// Whether the innermost block is a `@for` of the browser.
+priv fn one_item(w: Writer) -> bool { w.open.len() > 0 && w.open[w.open.len() - 1].block is .Live { list, .. } && list.len() > 0 }
 
 /// `live` as calls that write its JSON into an attribute.
 priv fn Writer.write_live(mut w: Writer, live: Live) {
@@ -191,19 +211,26 @@ priv fn Writer.finish_tag(mut w: Writer, s: Scan) fails { Mistake } {
             fail mistake("<${s.tag}> has a @state and repeats, so it needs an id of its own: id=\"note-{{ note.id }}\"")
         }
         let first: Vec<(str, Live)> = []
-        for name in w.states[w.states.len() - 1].names { first.push(("${w.prefix}$name", Live { wire: [(false, name.clone())], live: true })) }
-        w.write_members("data-v-state", first)
+        for n in w.states[w.states.len() - 1].names { if n.kind is .State { first.push((n.key.clone(), Live { wire: [(false, n.name.clone())], code: "" })) } }
+        if first.len() > 0 { w.write_members("data-v-state", first) }
+        if w.computed.len() > 0 { w.write_members("data-v-let", w.computed.clone()) }
+        if w.functions.len() > 0 { w.write_members("data-v-fn", w.functions.clone()) }
+        w.computed = []
+        w.functions = []
     }
-    if w.bound.len() > 0 {
-        let name = w.bound.clone()
+    if w.bound is .Some(path) {
         if !(s.tag == "input" || s.tag == "select" || s.tag == "textarea") { fail mistake("bind belongs on an input, select or textarea") }
-        w.literal.push(" data-v-bind=\"${w.prefix}$name\"")
+        let plain = s.tag == "input" && w.kind != "radio" && w.kind != "checkbox"
+        if plain && w.attrs.contains("value") { fail mistake("bind fills this field, so it cannot have a value too") }
+        w.literal.push(" data-v-bind=\"")
+        w.write_live(path)
+        w.literal.push("\"")
         w.flush()
-        if w.kind == "checkbox" { w.write_from("${now_out(w)}.attribute(\"checked\", $name)") }
-        else if s.tag == "input" && w.kind != "radio" {
-            if w.attrs.contains("value") { fail mistake("bind fills this field, so it cannot have a value too") }
-            w.write_from("${now_out(w)}.filled($name)")
-        } else { w.write_from("view.fits_a_field($name)") }
+        if w.patterns == 0 {
+            if w.kind == "checkbox" { w.write_from("${now_out(w)}.attribute(\"checked\", ${path.code})") }
+            else if plain { w.write_from("${now_out(w)}.filled(${path.code})") }
+            else { w.write_from("view.fits_a_field(${path.code})") }
+        }
     }
     if w.shows.len() > 0 { w.write_members("data-v-show", w.shows.clone()) }
     if w.events.len() > 0 { w.write_members("data-v-on", w.events.clone()) }
@@ -211,7 +238,7 @@ priv fn Writer.finish_tag(mut w: Writer, s: Scan) fails { Mistake } {
     w.kind = ""
     w.shows = []
     w.events = []
-    w.bound = ""
+    w.bound = .None
     w.waiting = false
     if closed { w.literal.push("/") }
 }
@@ -242,34 +269,47 @@ priv fn check_event(name: str) fails { Mistake } {
 
 /// Reads `on:click="{{ }}"` and `bind="{{ }}"`. They are written at the end of the tag.
 priv fn Writer.take_wiring(mut w: Writer, attr: str, value: str) fails { Mistake } {
-    let states = known_states(w)
+    let names = known_names(w)
     if attr == "bind" {
-        if !states.contains(value) { fail mistake("bind takes the name of a state") }
-        w.bound = value.clone()
+        let path = live_value(value, names)?
+        if !path.path { fail mistake("bind takes a state or a field of one, and $value cannot be changed: ${why_fixed(path)}") }
+        w.bound = .Some(path)
         return
     }
     let event = part(attr, 3, attr.len())
     check_event(event)?
-    let steps = live_steps(value, states, w.prefix)?
-    // Never runs. The compiler checks here what the browser will do.
+    let steps = live_steps(value, names, [])?
+    if std.text.contains(std.text.join(steps.checks, "\n"), "return view.no_html()") { fail mistake("return belongs in a @fn") }
+    w.write_checks([], steps.checks)
+    w.events.push((event, Live { wire: steps.wire, code: "" }))
+}
+
+/// Writes what the browser will do behind `never`, so that the compiler checks it without anything running.
+priv fn Writer.write_checks(mut w: Writer, given: Vec<str>, checks: Vec<str>) {
+    // In a pattern there are no items. The second reading checks the same lines.
+    if w.patterns > 0 { return }
+    w.flush()
     w.write_line("if view.never() {")
-    for check in steps.1 { w.write_from("    $check") }
+    // An item of a loop is only lent, and the browser may change it.
+    for n in known_names(w) { if n.kind is .Item { .. } { w.write_line("    let ${n.name} = view.held(${n.name})") } }
+    for line in given { w.write_from("    $line") }
+    for line in checks { w.write_from("    $line") }
     w.write_line("}")
-    w.events.push((event, steps.0))
 }
 
 /// Adds the attribute that just ended to what changes with a state, if it does.
 priv fn Writer.end_value(mut w: Writer, attr: str) {
     w.end_fixed()
-    if attr == "type" && w.value.len() == 1 && w.value[0].wire[0].0 { w.kind = std.text.replace(w.value[0].wire[0].1, "\"", "") }
-    if w.value.any({ v => v.live }) { w.shows.push((attr.clone(), operation("text", w.value.clone()))) }
+    if attr == "type" && w.value.len() == 1 && w.value[0].plain { w.kind = std.text.replace(w.value[0].wire[0].1, "\"", "") }
+    if w.moving { w.shows.push((attr.clone(), operation("text", w.value.clone(), ""))) }
+    w.moving = false
     w.value = []
 }
 
 /// Closes the piece of fixed text before a value inside an attribute.
 priv fn Writer.end_fixed(mut w: Writer) {
     if w.fixed.len() == 0 { return }
-    w.value.push(fixed(json_text(plain_text(w.fixed))))
+    w.value.push(fixed(json_text(plain_text(w.fixed)), ""))
     w.fixed = ""
 }
 
@@ -310,6 +350,127 @@ priv fn after(line: str, word: str) -> Option<str> {
 
 priv fn needs_text(rest: str, example: str) fails { Mistake } { if rest.len() == 0 { fail mistake("Write it as: $example") } }
 
+/// Starts the names of the element that comes next, unless a line before did.
+priv fn Writer.wait(mut w: Writer) {
+    if w.waiting { return }
+    w.flush()
+    w.write_line("{")
+    w.states.push(Held { names: [], tags: w.tags.len() + 1 })
+    w.waiting = true
+}
+
+priv fn Writer.add_name(mut w: Writer, name: str, kind: Kind) fails { Mistake } {
+    if named(known_names(w), name) is .Some(_) { fail mistake("$name already stands for something here") }
+    let top = w.states.len() - 1
+    w.states[top].names.push(Name { name: name.clone(), key: "${w.prefix}$name", kind: kind.clone() })
+}
+
+/// Reads `@fn add(title: str)` with the lines up to its `@end`.
+priv fn Writer.function(mut w: Writer, head: str, body: str) fails { Mistake } {
+    let open = std.text.find(head, "(") ?? 0
+    let name = std.text.trim(part(head, 0, open))
+    if !is_name(name) || !head.ends_with(")") { fail mistake("Write it as: @fn add(title: str)") }
+    let locals: Vec<str> = []
+    let types: Vec<str> = []
+    let given: Vec<str> = []
+    for one in split_list(part(head, open + 1, head.len() - 1)) {
+        let colon = std.text.find(one, ":") ?? { fail mistake("Say what $one is: @fn add(title: str)") }
+        let local = std.text.trim(part(one, 0, colon))
+        if !is_name(local) || named(known_names(w), local) is .Some(_) { fail mistake("Give the value $local another name") }
+        locals.push(local)
+        types.push(std.text.trim(part(one, colon + 1, one.len())))
+        given.push("let $one = view.unknown()")
+    }
+    w.wait()
+    let steps = live_steps(body, known_names(w), locals)?
+    w.write_checks(given, steps.checks)
+    let names = Live { wire: [(true, "[${std.text.join([json_text(l) for l in locals], ",")}]")], code: "" }
+    let wire: Vec<(bool, str)> = [(true, "["), names.wire[0].clone(), (true, ",")]
+    for piece in steps.wire { wire.push(piece.clone()) }
+    wire.push((true, "]"))
+    w.functions.push(("${w.prefix}$name", Live { wire, code: "" }))
+    w.add_name(name, .Steps { types })?
+}
+
+/// Starts a block the browser runs, with the pattern it copies.
+priv fn Writer.begin_live(mut w: Writer, block: Block) {
+    w.patterns = w.patterns + 1
+    w.begin(block, w.line)
+}
+
+priv fn Writer.begin_if(mut w: Writer, condition: str, earlier: Vec<str>) fails { Mistake } {
+    let whole = std.text.join(["!($e)" for e in earlier], " && ")
+    if condition.len() > 0 { whole = if whole.len() > 0 { "$whole && ($condition)" } else { condition.clone() } }
+    let live = live_value(whole, known_names(w))?
+    w.literal.push("<template data-v-if=\"")
+    w.write_live(live)
+    w.literal.push("\">")
+    let all = earlier.clone()
+    all.push(condition.clone())
+    w.begin_live(.Live { from: w.next, line: w.line + 1, pattern: true, head: "if ${live.code} {", count: "", list: "", earlier: all, last: condition.len() == 0 })
+}
+
+priv fn Writer.begin_for(mut w: Writer, heads: Vec<str>, list: str) fails { Mistake } {
+    let item = heads[heads.len() - 1].clone()
+    let index = if heads.len() == 2 { heads[0].clone() } else { "" }
+    if heads.len() > 2 || !is_name(item) || (heads.len() == 2 && !is_name(index)) { fail mistake("Write it as: @for item in items, or @for i, item in items") }
+    let live = live_value(list, known_names(w))?
+    let names: Vec<str> = [item.clone()]
+    if index.len() > 0 { names.push(index.clone()) }
+    let keys = Live { wire: [(true, "[${std.text.join([json_text("${w.prefix}$n") for n in names], ",")}]")], code: "" }
+    w.literal.push("<template")
+    w.write_members("data-v-for", [("in", live.clone()), ("as", keys)])
+    w.literal.push(">")
+    w.states.push(Held { names: [], tags: 0 })
+    // `fixed` is empty for a state, and for one that was only filtered.
+    w.add_name(item, .Item { fixed: live.fixed.clone() })?
+    if index.len() > 0 { w.add_name(index, .Item { fixed: "it is the number of the item" })? }
+    w.begin_live(.Live { from: w.next, line: w.line + 1, pattern: true, head: "for $item in view.held(${live.code}) {", count: index, list: list.clone(), earlier: [], last: false })
+}
+
+/// Reads the body of a live block a second time, or ends the block and starts the branch that `line` opens.
+priv fn Writer.next_live(mut w: Writer, line: str) fails { Mistake } {
+    let top = w.close()?
+    let .Live { from, line: start, pattern, head, count, list, earlier, last } = top.block else { return }
+    if list.len() > 0 && top.roots != 1 {
+        w.line = top.line
+        fail mistake(ONE_ITEM)
+    }
+    if pattern {
+        w.literal.push("</template>")
+        w.patterns = w.patterns - 1
+        if w.patterns == 0 {
+            w.flush()
+            if count.len() > 0 {
+                w.count = w.count + 1
+                w.write_line("let venra_next${w.count}: u64 = 0")
+            }
+            let from_line = w.line
+            w.line = top.line
+            w.write_from(head)
+            w.line = from_line
+            w.begin(.Live { from, line: start, pattern: false, head, count: count.clone(), list, earlier, last }, top.line)
+            if count.len() > 0 {
+                w.write_line("let $count = venra_next${w.count}")
+                w.write_line("venra_next${w.count} = $count + 1")
+            }
+            w.again = .Some((from, start))
+            return
+        }
+    } else { w.write_line("}") }
+    w.literal.push("<!--v-->")
+    if list.len() > 0 { let _ = w.states.pop() ?? { return } }
+    if line == "@end" { return }
+    if line == "@empty" {
+        if list.len() == 0 { fail mistake("@empty belongs directly inside @for") }
+        return w.begin_if("($list).is_empty()", [])?
+    }
+    if list.len() > 0 || last { fail mistake("$line belongs directly inside @if") }
+    let rest = after(line, "@elseif") ?? ""
+    if line != "@else" { needs_text(rest, "@elseif ready")? }
+    w.begin_if(rest, earlier)?
+}
+
 priv fn directive(mut w: Writer, line: str) fails { Mistake } {
     let inside = w.open.len() > 0
     let shared = after(line, "@pub view")
@@ -342,30 +503,48 @@ priv fn directive(mut w: Writer, line: str) fails { Mistake } {
     }
     if !inside { fail mistake("Only @view and @pub view can stand outside a view") }
     if in_match(w) && line != "@end" && after(line, "@case") is .None { fail mistake("Only @case can stand directly inside @match") }
+    if one_item(w) && w.tags.len() == floor(w) {
+        let word = line.split(" ")[0].clone()
+        if !one_of(["@state", "@computed", "@let", "@empty", "@end"], word) { fail mistake(ONE_ITEM) }
+    }
     if after(line, "@state") is .Some(rest) {
         needs_text(rest, "@state open = false")?
-        let known = known_states(w)
-        let parts = state_parts(rest)?
-        if !w.waiting {
-            w.flush()
-            w.write_line("{")
-            w.states.push(Held { names: [], tags: w.tags.len() + 1 })
-            w.waiting = true
-        }
-        for p in parts {
-            if known.contains(p.0) { fail mistake("There is already a state ${p.0} here") }
-            if state_in(p.1, known) is .Some(other) { fail mistake("The state ${p.0} cannot start from the state $other") }
-            known.push(p.0.clone())
-            w.write_from("let ${p.0}${p.1}")
-            let top = w.states.len() - 1
-            w.states[top].names.push(p.0.clone())
+        w.wait()
+        for one in split_list(rest) {
+            let (name, kind, value) = declaration(one, "@state open = false")?
+            if live_in(value, known_names(w)) is .Some(other) { fail mistake("The state $name cannot start from $other, which changes in the browser") }
+            w.write_from("let $name$kind = view.held($value)")
+            w.add_name(name, .State)?
         }
         return
     }
-    if line != "@end" && state_in(line, known_states(w)) is .Some(name) {
-        fail mistake("The state $name changes in the browser, and ${line.split(" ")[0]} runs on the server. Show or hide with hidden?=\"{{ .. }}\".")
+    if after(line, "@computed") is .Some(rest) {
+        needs_text(rest, "@computed left = items.len()")?
+        w.wait()
+        for one in split_list(rest) {
+            let (name, kind, value) = declaration(one, "@computed left = items.len()")?
+            let live = live_value(value, known_names(w))?
+            if w.patterns == 0 { w.write_from("let $name$kind = ${owned(live)}") }
+            w.add_name(name, .Computed { fixed: live.fixed.clone() })?
+            w.computed.push(("${w.prefix}$name", live))
+        }
+        return
     }
-    if w.waiting { fail mistake("@state belongs directly above the element that holds it") }
+    if w.waiting { fail mistake("@state, @computed and @fn belong directly above the element that holds them") }
+    let names = known_names(w)
+    if after(line, "@if") is .Some(rest) && live_in(rest, names) is .Some(_) { return w.begin_if(rest, [])? }
+    if after(line, "@for") is .Some(rest) {
+        let at = std.text.find(rest, " in ") ?? rest.len()
+        if live_in(part(rest, at, rest.len()), names) is .Some(_) {
+            let heads = [std.text.trim(h) for h in part(rest, 0, at).split(",")]
+            return w.begin_for(heads, std.text.trim(part(rest, at + 4, rest.len())))?
+        }
+    }
+    if w.open[w.open.len() - 1].block is .Live { .. } && (line == "@end" || line == "@else" || line == "@empty" || after(line, "@elseif") is .Some(_)) { return w.next_live(line)? }
+    if line != "@end" && live_in(line, names) is .Some(name) {
+        let word = line.split(" ")[0].clone()
+        fail mistake("$name changes in the browser, and $word runs on the server. ${if word == "@let" { "Write @computed above the element instead." } else { "Use @if, @for or hidden?=\"{{ .. }}\"." }}")
+    }
     if after(line, "@for") is .Some(given) {
         needs_text(given, "@for item in items")?
         // `@for i, item in items` counts along from 0.
@@ -539,11 +718,36 @@ priv fn compile_into(mut w: Writer, source: str) fails { Mistake } {
         if (i == 0 || bytes[i - 1] == 10) && s.place == .Text {
             let end = std.text.find_from(text, "\n", i) ?? bytes.len
             let line = std.text.trim(text[i..end])
+            w.next = std.num.min(end + 1, bytes.len)
+            if after(line, "@fn") is .Some(head) && w.open.len() > 0 {
+                if one_item(w) && w.tags.len() == floor(w) && w.open[w.open.len() - 1].roots > 0 { fail mistake(ONE_ITEM) }
+                let from = w.next
+                let to = from
+                let steps: u64 = 0
+                while true {
+                    if to >= bytes.len { fail mistake("This @fn is not closed with @end") }
+                    let stop = std.text.find_from(text, "\n", to) ?? bytes.len
+                    if std.text.trim(text[to..stop]) == "@end" {
+                        w.function(head, part(text, from, to))?
+                        i = std.num.min(stop + 1, bytes.len)
+                        w.line = w.line + steps + 2
+                        break
+                    }
+                    steps = steps + 1
+                    to = stop + 1
+                }
+                continue
+            }
             if line.starts_with("@") || w.open.len() == 0 {
                 if line.starts_with("@") { directive(mut w, line)? }
                 else if line.len() > 0 { fail mistake("This stands outside a view. Start one with @view name()") }
                 i = end + 1
                 w.line = w.line + 1
+                if w.again is .Some(at) {
+                    i = at.0
+                    w.line = at.1
+                    w.again = .None
+                }
                 continue
             }
         }
@@ -553,7 +757,8 @@ priv fn compile_into(mut w: Writer, source: str) fails { Mistake } {
             if value.len() == 0 { fail mistake("{{ }} is empty") }
             if s.place == .Text && i > 0 && bytes[i - 1] == 60 { fail mistake("{{ }} cannot name a tag. For the sign itself write &lt;.") }
             if in_match(w) { fail mistake("Only @case can stand directly inside @match") }
-            if w.waiting && s.place == .Text { fail mistake("@state belongs directly above the element that holds it") }
+            if w.waiting && s.place == .Text { fail mistake("@state, @computed and @fn belong directly above the element that holds them") }
+            if s.place == .Text && one_item(w) && w.tags.len() == floor(w) { fail mistake(ONE_ITEM) }
             if s.place == .Value && (s.attr.starts_with("on:") || s.attr == "bind") {
                 if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail mistake("${s.attr}= takes one value: ${s.attr}=\"{{ value }}\"") }
                 let kept = std.text.rfind(w.literal, s.attr) ?? 0
@@ -568,9 +773,8 @@ priv fn compile_into(mut w: Writer, source: str) fails { Mistake } {
             let optional = s.place == .Value && s.attr.ends_with("?")
             let name = if optional { part(s.attr, 0, s.attr.len() - 1) } else { s.attr.clone() }
             let method = method_at(s, name)?
-            let states = known_states(w)
-            let live = state_in(value, states) is .Some(_)
-            if live && method != "put" { fail mistake("$name leads somewhere, so it cannot change with a state") }
+            let names = known_names(w)
+            let live = live_in(value, names) is .Some(_)
             if optional {
                 if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail mistake("${s.attr}= takes one value: ${s.attr}=\"{{ value }}\"") }
                 // Takes back ` name?="`; the method writes the name itself, or nothing.
@@ -578,30 +782,43 @@ priv fn compile_into(mut w: Writer, source: str) fails { Mistake } {
                 let before: view str = w.literal[0..kept]
                 w.literal = std.text.trim_end(before)
                 w.flush()
-                if live { w.shows.push(("$name?", live_value(value, states, w.prefix)?)) }
-                w.write_from("${now_out(w)}.${if method == "link" { "link_if" } else { "attribute" }}(\"$name\", $value)")
+                let code = value.clone()
+                if live {
+                    if method != "put" { fail mistake("$name leads somewhere, so it cannot come and go with a state") }
+                    let read = live_value(value, names)?
+                    code = read.code.clone()
+                    w.shows.push(("$name?", read))
+                }
+                if !live || w.patterns == 0 { w.write_from("${now_out(w)}.${if method == "link" { "link_if" } else { "attribute" }}(\"$name\", $code)") }
                 s.place = .Tag
                 w.line = w.line + line_ends(value)
                 i = end + 3
                 continue
             }
+            let code = value.clone()
             if s.place == .Value {
                 // Only needed when another part of the attribute is live.
                 w.end_fixed()
-                let read = try { live_value(value, states, w.prefix)? } catch { Mistake { what } => {
+                let read = try { live_value(value, names)? } catch { Mistake { what } => {
                     if live { fail mistake(what) }
-                    Live { wire: [(false, value.clone())], live: false }
+                    Live { wire: [(false, value.clone())], code: value.clone() }
                 } }
-                w.value.push(read)
+                if live {
+                    code = read.code.clone()
+                    w.moving = true
+                }
+                w.value.push(if method == "put" { read } else { operation(method, [read], "") })
             }
             if live && s.place == .Text {
-                for tag in w.tags { if one_of(ONLY_TEXT, tag.name) { fail mistake("<${tag.name}> cannot show a state") } }
+                for tag in w.tags { if one_of(ONLY_TEXT, tag.name) { fail mistake("<${tag.name}> cannot show a state${if tag.name == "option" { ". Write it in label=\"{{ .. }}\"" } else { "" }}") } }
+                let read = live_value(value, names)?
+                code = read.code.clone()
                 w.literal.push("<v-text")
-                w.write_members("data-v-show", [("", live_value(value, states, w.prefix)?)])
+                w.write_members("data-v-show", [("", read)])
                 w.literal.push(">")
             }
             w.flush()
-            w.write_from("${now_out(w)}.$method($value)")
+            if !live || w.patterns == 0 { w.write_from("${now_out(w)}.$method($code)") }
             if live && s.place == .Text { w.literal.push("</v-text>") }
             s.begun = true
             w.line = w.line + line_ends(value)
@@ -616,8 +833,9 @@ priv fn compile_into(mut w: Writer, source: str) fails { Mistake } {
             w.end_value(s.attr)
         }
         if w.waiting && ((s.place == .Text && before == .Text && !blank(bytes[i])) || (s.place == .TagName && s.closing)) {
-            fail mistake("@state belongs directly above the element that holds it")
+            fail mistake("@state, @computed and @fn belong directly above the element that holds them")
         }
+        if s.place == .Text && before == .Text && !blank(bytes[i]) && one_item(w) && w.tags.len() == floor(w) { fail mistake(ONE_ITEM) }
         if bytes[i] == 62 && before != s.place && (s.place == .Text || s.place == .Raw) && before != .Comment {
             w.count_tag(s, before != .Bare && bytes[i - 1] == 47)?
             if s.closing { w.attrs = [] } else { w.finish_tag(s)? }

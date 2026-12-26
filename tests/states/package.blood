@@ -1,0 +1,9 @@
+Package {
+    name: "states"
+    src: "src"
+    entry: "states.main"
+    caps: [.Stdio]
+    deps: [
+        Dep { name: "view", caps: [] }
+    ]
+}

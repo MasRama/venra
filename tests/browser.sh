@@ -17,7 +17,8 @@ finish() {
 trap finish EXIT
 
 (cd "$root" && blood build app.main -o "$dir/app")
-ln -s "$root/app/web" "$dir/web"
+cp -r "$root/app/web" "$dir/web"
+(cd "$root" && blood run states.main) > "$dir/web/states.html"
 cd "$dir"
 export PORT="$port" DB_FILE="$dir/data.db" AUTH_RATE_LIMIT_MAX=200 RATE_LIMIT_MAX=5000 LOG_LEVEL=warn
 export VENRA_ADMIN_EMAIL=admin@venra.local VENRA_ADMIN_PASSWORD=admin12345

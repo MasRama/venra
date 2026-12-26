@@ -66,6 +66,15 @@ pub fn held<T: std.Json + std.Clone>(x: T) -> T { x.clone() }
 /// Never true. What a view does in the browser stands behind it, so that the compiler checks it.
 pub fn never() -> bool { false }
 
+/// A value that exists for the compiler only, behind `never`.
+pub fn unknown<T: std.Clone>() -> T {
+    let none: Vec<T> = []
+    none[0].clone()
+}
+
+/// What `items.remove(i)` does in the browser. A number that has no item changes nothing.
+pub fn take_out<T>(mut items: Vec<T>, i: u64) { let _ = items.remove(i) ?? { return } }
+
 /// What someone can type or choose in a field: text or a whole number.
 pub trait Typed { fn typed_in(x: Self, mut out: str) }
 impl Typed for i64 { fn typed_in(x: i64, mut out: str) { out.push("$x") } }

@@ -1,0 +1,73 @@
+{{-- Everything a state can do, for tests/browser.mjs. --}}
+@pub view page(given: [Task], cities: [str])
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>States</title>
+  <script src="/venra.js" type="module"></script>
+</head>
+<body>
+@state open = false, count = 2, size = "m", colour = "red", note = "<b>&"
+<div id="box" on:keydown.escape="{{ open = false }}" on:click.outside="{{ open = false }}">
+  <button type="button" aria-expanded="{{ open }}" on:click="{{ open = !open; count = count + 1 }}">Menu</button>
+  <p id="menu" hidden?="{{ !open }}">Shown</p>
+  <input id="count" type="number" bind="{{ count }}">
+  <select bind="{{ size }}"><option>s</option><option>m</option></select>
+  <input type="radio" name="c" value="red" bind="{{ colour }}"><input type="radio" name="c" value="blue" id="blue" bind="{{ colour }}">
+  <textarea bind="{{ note }}"></textarea>
+  <output>{{ "$size $colour ${if count > 3 { "many" } else { "few" }} $note ${note.len()}" }}</output>
+  <a id="find" href="/find/{{ note }}?n={{ count }}">Find</a>
+</div>
+<p id="away">Away</p>
+
+@state tasks: Vec<Task> = given.to_vec(), title = "", next = 3, only = false
+@computed shown = tasks.filter({ t => !only || !t.done })
+@computed left = tasks.filter({ t => !t.done }).len()
+@fn add()
+  // A title of spaces adds nothing.
+  if title.trim().is_empty() { return }
+  tasks.push(Task { id: next, title: title.trim(), done: false, tags: [] })
+  next = next + 1
+  title = ""
+@end
+@fn mark(all: bool)
+  if all { tasks = tasks.map({ t => t }) } else { tasks.clear() }
+@end
+<section id="tasks">
+  <form on:submit="{{ add() }}"><input id="title" bind="{{ title }}"></form>
+  <label><input id="only" type="checkbox" bind="{{ only }}"> Only open</label>
+  <button type="button" id="clear" on:click="{{ mark(false) }}">Clear</button>
+  <ul>
+    @for i, task in shown
+    @state editing = false
+    <li id="task-{{ task.id }}" class="task {{ view.when(task.done, "done") }}">
+      <input type="checkbox" bind="{{ task.done }}">
+      @if editing
+      <input class="edit" bind="{{ task.title }}">
+      @else
+      <span>{{ i }} {{ task.title }}</span>
+      @end
+      <button type="button" class="change" on:click="{{ editing = !editing }}">Change</button>
+      <button type="button" class="remove" on:click="{{ tasks = tasks.filter({ t => t.id != task.id }) }}">Remove</button>
+      <button type="button" class="tag" on:click="{{ task.tags.push("t${task.tags.len()}") }}">Tag</button>
+      @for n, tag in task.tags
+      <i on:click="{{ task.tags.remove(n) }}">{{ tag }}</i>
+      @end
+    </li>
+    @empty
+    <li class="none">Nothing left in {{ cities[0] }}</li>
+    @end
+  </ul>
+  <p id="left">{{ left }} of {{ tasks.len() }}</p>
+  @if left == 0
+  <p id="mood">Done</p>
+  @elseif left < 2
+  <p id="mood">Nearly</p>
+  @else
+  <p id="mood">Busy</p>
+  @end
+</section>
+</body>
+</html>
+@end

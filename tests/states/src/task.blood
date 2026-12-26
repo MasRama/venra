@@ -1,0 +1,4 @@
+namespace states.page
+
+@derive(std.Json)
+pub struct Task { id: i64, title: str, done: bool, tags: Vec<str> }

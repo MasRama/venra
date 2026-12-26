@@ -157,7 +157,7 @@ priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups
         venra_out.raw("</p>\n")
         if may_grant { // src/roles.venra:139
             venra_out.raw("  \n  <input type=\"search\" class=\"input\" form=\"\"")
-            venra_out.raw(" placeholder=\"Find a permission\" aria-label=\"Find a permission\" autocomplete=\"off\" data-v-bind=\"roles.fields.find\"")
+            venra_out.raw(" placeholder=\"Find a permission\" aria-label=\"Find a permission\" autocomplete=\"off\" data-v-bind=\"[&quot;$$&quot;,&quot;roles.fields.find&quot;]\"")
             venra_out.filled(find) // src/roles.venra:141
             venra_out.raw(">\n")
         }

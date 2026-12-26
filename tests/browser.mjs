@@ -197,23 +197,7 @@ test('a state changes at once and survives an update', async () => {
 
 test('keys, clicks outside and every kind of field reach a state', async () => {
   const page = await visitor();
-  await page.open('/sign-in');
-  // The JSON is what `venra views` writes; cli/src/view_tests.blood checks that side.
-  await page.run(`(async () => {
-    const attribute = (value) => JSON.stringify(value).replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-    const [open, count, size, colour, note] = ['open', 'count', 'size', 'colour', 'note'].map((name) => ['$', 't.' + name]);
-    document.body.innerHTML = \`<div id="box" data-v-state="\${attribute({ 't.open': false, 't.count': 2, 't.size': 'm', 't.colour': 'red', 't.note': '<b>&' })}"
-      data-v-on="\${attribute({ 'click.outside': [['t.open', false]], 'keydown.escape': [['t.open', false]] })}">
-      <button data-v-on="\${attribute({ click: [['t.open', ['!', open]], ['t.count', ['+', count, 1]]] })}" data-v-show="\${attribute({ 'aria-expanded': ['text', open] })}">Menu</button>
-      <p id="menu" data-v-show="\${attribute({ 'hidden?': ['!', open] })}" hidden>Shown</p>
-      <input id="count" type="number" data-v-bind="t.count">
-      <select data-v-bind="t.size"><option>s</option><option>m</option></select>
-      <input type="radio" name="c" value="red" data-v-bind="t.colour"><input type="radio" name="c" value="blue" id="blue" data-v-bind="t.colour">
-      <textarea data-v-bind="t.note"></textarea>
-      <output data-v-show="\${attribute({ '': ['text', size, ' ', colour, ' ', ['if', ['>', count, 3], 'many', 'few'], ' ', note, ' ', ['len', note]] })}"></output>
-    </div><p id="away">Away</p>\`;
-    await import('/venra.js?again');
-  })()`);
+  await page.open('/states.html');
   const said = () => page.run('document.querySelector("output").textContent');
   const menu = () => page.run('[document.querySelector("#menu").hidden, document.querySelector("#box button").ariaExpanded]');
   assert.equal(await said(), 'm red few <b>& 4');
@@ -230,11 +214,78 @@ test('keys, clicks outside and every kind of field reach a state', async () => {
   assert.equal(await said(), 'm red many <b>& 4');
   await page.type('#count', '1');
   await page.click('#blue');
-  await page.type('textarea', 'é');
+  await page.type('textarea', 'é/?');
   await page.run('(() => { const s = document.querySelector("select"); s.value = "s"; s.dispatchEvent(new Event("change", { bubbles: true })); })()');
-  assert.equal(await said(), 's blue few é 2');
+  assert.equal(await said(), 's blue few é/? 4');
+  assert.equal(await page.run('document.querySelector("#find").getAttribute("href")'), '/find/%C3%A9%2F%3F?n=1');
   await page.type('#count', '');
-  assert.deepEqual([await said(), await page.run('document.querySelector("#count").value')], ['s blue few é 2', '']);
+  assert.deepEqual([await said(), await page.run('document.querySelector("#count").value')], ['s blue few é/? 4', '']);
+});
+
+test('lists, conditions and functions run in the browser', async () => {
+  const page = await visitor();
+  await page.open('/states.html');
+  const list = () => page.run('[...document.querySelectorAll("#tasks li")].map((row) => `${row.id}|${row.className.trim()}|${row.querySelector("span")?.textContent ?? row.querySelector(".edit")?.value ?? row.textContent}|${[...row.querySelectorAll("i")].map((tag) => tag.textContent)}`)');
+  const feet = () => page.run('[document.querySelector("#left").textContent, document.querySelector("#mood").textContent]');
+  assert.deepEqual(await list(), ['task-1|task|0 Kopi & teh|a', 'task-2|task done|1 <b>Gula</b>|']);
+  assert.deepEqual(await feet(), ['1 of 2', 'Nearly']);
+
+  await page.type('#title', '   ');
+  await page.press('Enter', 'Enter', '\r');
+  assert.equal((await list()).length, 2);
+  await page.type('#title', ' Susu ');
+  await page.press('Enter', 'Enter', '\r');
+  assert.deepEqual([(await list()).at(-1), await page.run('document.querySelector("#title").value')], ['task-3|task|2 Susu|', '']);
+  assert.deepEqual(await feet(), ['2 of 3', 'Busy']);
+
+  // The row someone edits keeps its field while rows before it go.
+  await page.click('#task-3 .change');
+  await page.type('#task-3 .edit', 'Susu sapi');
+  await mark(page, '#task-3 .edit');
+  await page.run('document.querySelector("#task-1 .remove").click()');
+  assert.ok(await page.run('kept.isConnected && document.activeElement === kept'));
+  await page.click('#task-3 .change');
+  assert.deepEqual(await list(), ['task-2|task done|0 <b>Gula</b>|', 'task-3|task|1 Susu sapi|']);
+
+  // A filtered list still changes the items of the state behind it.
+  await page.click('#only');
+  assert.deepEqual(await list(), ['task-3|task|0 Susu sapi|']);
+  for (let i = 0; i < 3; i++) await page.click('#task-3 .tag');
+  await page.click('#task-3 i:nth-of-type(2)');
+  assert.deepEqual(await list(), ['task-3|task|0 Susu sapi|t0,t2']);
+  await page.click('#task-3 [type=checkbox]');
+  assert.deepEqual([await list(), await feet()], [['|none|Nothing left in Bandung|'], ['0 of 2', 'Done']]);
+  await page.click('#only');
+  assert.deepEqual(await list(), ['task-2|task done|0 <b>Gula</b>|', 'task-3|task done|1 Susu sapi|t0,t2']);
+  await page.click('#clear');
+  assert.deepEqual([await list(), await feet()], [['|none|Nothing left in Bandung|'], ['0 of 0', 'Done']]);
+});
+
+test('an update from the server leaves lists of the browser alone', async () => {
+  const page = await visitor();
+  await page.open('/states.html');
+  await page.type('#title', 'Susu');
+  await page.press('Enter', 'Enter', '\r');
+  await page.click('#task-3 .change');
+  await page.type('#task-3 .edit', 'Susu sapi');
+  await mark(page, '#task-3 .edit');
+  // The same address again, with another text around the list and in the pattern of its rows.
+  await page.run(`(async () => {
+    const real = window.fetch;
+    window.fetch = async (...asked) => {
+      const answer = await real(...asked);
+      return new Response((await answer.text()).replaceAll('Only open', 'Open only'));
+    };
+    const link = Object.assign(document.createElement('a'), { href: '/states.html?again' });
+    link.dataset.into = 'tasks';
+    document.body.append(link);
+    link.click();
+  })()`);
+  await page.until('document.querySelector("#tasks").innerText.includes("Open only")');
+  assert.ok(await page.run('kept.isConnected && document.activeElement === kept && kept.value === "Susu sapi"'));
+  assert.equal(await page.run('document.querySelectorAll("#tasks li").length'), 3);
+  await page.click('#clear');
+  assert.equal(await page.run('document.querySelector("#tasks ul").innerText'), 'Nothing left in Bandung');
 });
 
 let failed = 0;
