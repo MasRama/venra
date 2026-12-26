@@ -1,0 +1,285 @@
+namespace app
+
+priv const USERS_CHANGED: str = "users.changed"
+priv const USERS_EDITING: str = "users.editing"
+
+priv fn declare_users(mut app: venra.App) {
+    let view: venra.Access = .Permission { slug: "users.view" }
+    let edit: venra.Access = .Permission { slug: "users.edit" }
+    app.begin("users")
+    for m in users_migrations() { app.migration(m.0, m.1) }
+    app.permission("users", "view", "View Users")
+    app.permission("users", "create", "Create Users")
+    app.permission("users", "edit", "Edit Users")
+    app.permission("users", "reset-password", "Reset User Passwords", .Some("Reset another account password and revoke its active sessions"))
+    app.permission("users", "delete", "Delete Users")
+    app.get("/api/users/me", "profile", .SignedIn)
+    app.patch("/api/users/me", "update-profile", .SignedIn)
+    app.get("/api/users/editing", "editing", view.clone())
+    app.put("/api/users/{id}/editing", "start-editing", edit.clone())
+    app.delete("/api/users/{id}/editing", "stop-editing", edit)
+    app.get("/api/users", "list", view.clone())
+    app.post("/api/users", "create", .Permission { slug: "users.create" }, venra.RouteOptions { heavy: true })
+    app.put("/api/users/{id}", "update", .PermissionOrSelf { slug: "users.edit" })
+    app.post("/api/users/{id}/reset-password", "reset-password", .Permission { slug: "users.reset-password" }, venra.RouteOptions { heavy: true })
+    app.delete("/api/users", "delete", .Permission { slug: "users.delete" })
+    app.post("/api/assets/avatar", "upload-avatar", .SignedIn, venra.RouteOptions {
+        sensitive: true,
+        heavy: true,
+        max_body: MAX_AVATAR + 262_144,
+    })
+    app.get("/api/assets/avatar/{filename}", "avatar", .Public)
+    app.topic(USERS_CHANGED, .Some(view.clone()), true)
+    app.topic(USERS_EDITING, .Some(view))
+    app.task("orphaned-assets", 86_400_000)
+    app.activity("users.created", "User created", .Create)
+    app.activity("users.updated", "User updated", .Update)
+    app.activity("users.profile-updated", "Profile updated", .Update)
+    app.activity("users.password-reset", "Password reset", .Update)
+    app.activity("users.deleted", "User deleted", .Delete)
+}
+
+priv fn report_user(mut c: venra.Ctx, me: venra.Actor, action: str, id: str, name: str, metadata: str) {
+    c.report(venra.Activity {
+        action: action.clone(),
+        resource: "users",
+        actor: .Some(me.id.clone()),
+        target: .Some(id.clone()),
+        label: .Some(name.clone()),
+        metadata: metadata.clone(),
+    })
+}
+
+priv fn profile_fields(a: venra.Account) -> venra.Json {
+    let j = venra.Json.object()
+    j.text("id", a.id)
+    j.text("name", a.name)
+    j.text("email", a.email)
+    j.maybe_text("avatar", a.avatar)
+    j.int("revision", a.revision)
+    j
+}
+
+priv fn profile_json(a: venra.Account) -> str { (move profile_fields(a)).done() }
+
+priv fn managed_json(a: venra.Account, roles: [str]) -> str {
+    let j = profile_fields(a)
+    j.texts("roles", roles)
+    (move j).done()
+}
+
+/// The account as JSON with its roles read fresh.
+priv fn user_json(a: venra.Account) -> str needs { sql.Db } fails { sql.Error } { managed_json(a, venra.roles_of(a.id)?) }
+
+priv fn user_data(a: venra.Account) -> str needs { sql.Db } fails { sql.Error } { "{\"user\":${user_json(a)?}}" }
+
+priv fn no_user() -> venra.Refusal { venra.missing("User not found") }
+
+priv fn find_user(id: str) -> venra.Account needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let .Some(account) = venra.account_by_id(id)? else { fail no_user() }
+    account
+}
+
+/// Role ids for `slugs`, without repeats. Refuses roles that do not exist.
+priv fn role_ids(slugs: [str]) -> Vec<str> needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let known = venra.all_roles()?
+    let seen: Vec<str> = []
+    let ids: Vec<str> = []
+    let unknown: Vec<str> = []
+    for slug in slugs {
+        if seen.contains(slug) { continue }
+        seen.push(slug.clone())
+        let id: str = ""
+        for role in known { if role.slug == slug { id = role.id.clone() } }
+        if id.len() > 0 { ids.push(id) } else { unknown.push("Unknown role: $slug") }
+    }
+    if unknown.len() > 0 { fail venra.invalid("roles", unknown) }
+    ids
+}
+
+priv fn role_list() -> venra.ListRule { venra.ListRule { item_message: "Role is required", max: 100 } }
+
+priv fn profile(mut c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let account = find_user(c.me()?.id)?
+    venra.done("OK", "{\"user\":${profile_json(account)}}")
+}
+
+priv fn update_profile(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let revision = form.positive("revision")
+    let name = form.text("name", venra.name_rule())
+    let email = form.text("email", venra.email_rule())
+    form.check()?
+    let patch = venra.AccountPatch { name: .Some(name), email: .Some(email), revision: .Some(revision) }
+    let saved = match venra.update_account(me.id, patch)? {
+        .Updated { account } => account,
+        .Stale { account } => fail venra.stale("Your profile changed elsewhere since you opened it", profile_json(account)),
+        .Missing => fail no_user(),
+        .DuplicateEmail => fail venra.duplicate_email(),
+    }
+    venra.publish_to(USERS_CHANGED, [saved.id.clone()])?
+    report_user(mut c, me, "users.profile-updated", saved.id, saved.name, "{}")
+    venra.done("Profile updated", "{\"user\":${profile_json(saved)}}")
+}
+
+priv fn list_users(mut c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { sql.Error } {
+    let page = c.count("page", 1, 1_000_000)
+    let limit = c.count("limit", 10, 100)
+    let found = venra.list_accounts(page, limit, c.query_value("search") ?? "")?
+    let roles = venra.roles_of_all(found.accounts.map({ a => a.id.clone() }))?
+    let list = venra.Json.list()
+    for a in found.accounts { list.item(managed_json(a, roles.get_cloned_str(a.id) ?? [])) }
+    let j = venra.Json.object()
+    j.raw("users", (move list).done())
+    j.int("total", found.total)
+    j.int("page", page)
+    j.int("limit", limit)
+    venra.done("OK", (move j).done())
+}
+
+priv fn create_user(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let name = form.text("name", venra.name_rule())
+    let email = form.text("email", venra.email_rule())
+    let password = form.text("password", venra.new_password_rule())
+    let wanted = form.maybe_texts("roles", role_list())
+    form.check()?
+    if wanted is .Some(_) && !venra.is_admin(me.id)? { fail venra.forbidden() }
+    let roles: Option<Vec<str>> = match wanted { .Some(slugs) => .Some(role_ids(slugs)?), .None => .None }
+    let assigned = match roles { .Some(ids) => ids.len(), .None => 0 }
+    let .Some(user) = venra.create_account(name, email, venra.hash_password(password)?, roles)? else { fail venra.duplicate_email() }
+    venra.publish_to(USERS_CHANGED, [user.id.clone()])?
+    report_user(mut c, me, "users.created", user.id, user.name, "{\"rolesAssigned\":$assigned}")
+    venra.done_with(201, "User created", user_data(user)?)
+}
+
+/// The account to change, once `me` may change it.
+priv fn editable(me: venra.Actor, id: str, by_admin: bool, message: str) -> venra.Account needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let target = find_user(id)?
+    if me.id != id && !by_admin && venra.is_admin(id)? { fail venra.refusal(403, "PROTECTED_ADMIN", message) }
+    target
+}
+
+priv fn update_user(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let form = c.input()
+    let revision = form.positive("revision")
+    let name = form.maybe_text("name", venra.name_rule())
+    let email = form.maybe_text("email", venra.email_rule())
+    let password: str = ""
+    match form.kind("password") {
+        "undefined" => {}
+        "string" => {
+            password = form.maybe_text("password", venra.TextRule { trim: false }) ?? ""
+            if password.len() > 0 { let _ = form.maybe_text("password", venra.new_password_rule()) }
+        }
+        _ => form.reject("password", "Invalid input"),
+    }
+    let wanted = form.maybe_texts("roles", role_list())
+    form.require(name is .Some(_) || email is .Some(_) || form.has("password") || wanted is .Some(_), "At least one field is required to update")
+    form.check()?
+
+    let own = me.id == id
+    let by_admin = venra.is_admin(me.id)?
+    let _ = editable(me, id, by_admin, "Only administrators may modify an administrator account")?
+    // The email is what an account signs in with, so changing someone else's would hand it over.
+    if !own && email is .Some(_) && !by_admin { fail venra.forbidden() }
+    if wanted is .Some(_) && !by_admin { fail venra.forbidden() }
+    let roles: Option<Vec<str>> = match wanted { .Some(slugs) => .Some(role_ids(slugs)?), .None => .None }
+    if own && by_admin && wanted is .Some(slugs) && !slugs.contains(venra.ADMIN_ROLE) {
+        fail venra.refusal(400, "SELF_DEMOTION", "Cannot remove admin role from yourself")
+    }
+    if password.len() > 0 { fail venra.invalid("password", ["Use the dedicated reset-password endpoint for managed credentials"]) }
+
+    let facts = "{\"self\":$own,\"rolesChanged\":${roles is .Some(_)},\"emailChanged\":${email is .Some(_)}}"
+    let saved = match venra.update_account(id, venra.AccountPatch { name, email, roles, revision: .Some(revision) })? {
+        .Updated { account } => account,
+        .Stale { account } => fail venra.stale("Someone else changed this account since you opened it", user_json(account)?),
+        .Missing => fail no_user(),
+        .DuplicateEmail => fail venra.duplicate_email(),
+    }
+    venra.publish_to(USERS_CHANGED, [saved.id.clone()])?
+    report_user(mut c, me, "users.updated", saved.id, saved.name, facts)
+    venra.done("User updated", user_data(saved)?)
+}
+
+priv fn reset_user_password(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let form = c.input()
+    let password = form.text("password", venra.new_password_rule())
+    form.check()?
+    if me.id == id {
+        fail venra.refusal(403, "CURRENT_PASSWORD_REQUIRED", "Use the authenticated password-change flow to change your own password")
+    }
+    let _ = editable(me, id, venra.is_admin(me.id)?, "Only administrators may reset an administrator password")?
+    let .Some(user) = venra.reset_password(id, venra.hash_password(password)?)? else { fail no_user() }
+    report_user(mut c, me, "users.password-reset", user.id, user.name, "{}")
+    venra.done("Password reset", user_data(user)?)
+}
+
+priv fn delete_users(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let form = c.input()
+    let ids = form.texts("ids", venra.ListRule {
+        item_message: "Invalid ID format",
+        item_pattern: .Uuid,
+        min_message: "At least one ID must be selected",
+    })
+    form.check()?
+    if ids.contains(me.id) { fail venra.refusal(400, "SELF_DELETE", "Cannot delete your own account") }
+    let admins = venra.administrators()?
+    if admins.len() > 0 && admins.all({ a => ids.contains(a.id) }) { fail venra.refusal(400, "LAST_ADMIN", "Cannot delete the last admin") }
+    let targets: Vec<venra.Account> = []
+    for id in ids { if venra.account_by_id(id)? is .Some(a) { targets.push(a) } }
+    let deleted = venra.delete_accounts(ids)?
+    for id in ids { drop_assets(assets_of(id)?)? }
+    venra.publish_to(USERS_CHANGED, ids)?
+    for t in targets { report_user(mut c, me, "users.deleted", t.id, t.name, "{}") }
+    venra.done("Users deleted", "{\"deleted\":$deleted}")
+}
+
+priv fn answer_users(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    match c.route {
+        "profile" => profile(mut c)?,
+        "update-profile" => update_profile(mut c)?,
+        "editing" => venra.done("OK", "{\"editing\":${venra.editing_json(USERS_EDITING)}}"),
+        "start-editing" => {
+            let _ = find_user(c.param(0))?
+            venra.start_editing(USERS_EDITING, c.param(0), c.me()?)?
+            venra.done_plain("OK")
+        }
+        "stop-editing" => {
+            venra.stop_editing(USERS_EDITING, c.param(0), c.me()?)?
+            venra.done_plain("OK")
+        }
+        "list" => list_users(mut c)?,
+        "create" => create_user(mut c)?,
+        "update" => update_user(mut c)?,
+        "reset-password" => reset_user_password(mut c)?,
+        "delete" => delete_users(mut c)?,
+        "upload-avatar" => upload_avatar(c)?,
+        "avatar" => serve_avatar(mut c)?,
+        _ => fail venra.trouble("Unknown users route ${c.route}"),
+    }
+}
+
+/// The account directory, everyone's own profile, and avatars.
+pub layer Users: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare_users(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "users" { return venra.Feature.handle(mut c)? }
+        answer_users(mut c)?
+    }
+    fn maintain(feature: str, task: str) -> Option<str> fails { venra.Trouble, sql.Error } {
+        if feature != "users" { return venra.Feature.maintain(feature, task)? }
+        remove_orphans()?
+    }
+    ..
+}

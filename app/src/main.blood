@@ -1,0 +1,28 @@
+namespace app.main
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.os.Libc } {
+        let (config, vars) = try { venra.Config.load()? } catch { venra.Trouble { what } => {
+            std.sys.Stdio.eprintln(what)
+            return 1
+        } }
+        try {
+            provide {
+                std.tasks.Tasks = std.tasks.PoolTasks,
+                sql.sqlite.Open(config.db_file, venra.database_options()),
+                http.SseHub.Memory(http.SseHubConfig {}),
+                venra.Runtime.Live(config, vars),
+                venra.Feature.Base,
+                venra.Auth(.Open),
+                app.Users,
+                app.ActivityLog,
+            } { venra.run() }
+        } catch {
+            std.sys.IoError { .. } => 1,
+            e => {
+                std.sys.Stdio.eprintln("Cannot open ${config.db_file}: $e")
+                1
+            }
+        }
+    }
+}

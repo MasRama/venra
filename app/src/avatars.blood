@@ -1,0 +1,163 @@
+namespace app
+
+priv const MAX_AVATAR: u64 = 5_242_880
+priv const AVATAR_PATH: str = "/api/assets/avatar/"
+priv const AVATAR_SIDE: u32 = 1200
+/// Larger pictures are refused before they are unpacked.
+priv const MAX_PIXELS: u64 = 50_000_000
+
+@derive(sql.Row)
+priv struct Asset {
+    id: str,
+    name: Option<str>,
+    kind: str,
+    url: str,
+    mime_type: Option<str>,
+    size: Option<i64>,
+    storage_key: Option<str>,
+    user_id: Option<str>,
+    created_at: i64,
+    updated_at: i64,
+}
+
+priv fn asset_fields() -> sql.Query { sql.unsafe_raw("SELECT id, name, type AS kind, url, mime_type, size, storage_key, user_id, created_at, updated_at FROM assets") }
+
+priv fn assets_of(user: str) -> Vec<Asset> needs { sql.Db } fails { sql.Error } {
+    sql"${asset_fields()} WHERE user_id = $user ORDER BY created_at DESC".query_as<Asset>()?
+}
+
+priv fn asset_json(a: Asset) -> str {
+    let j = venra.Json.object()
+    j.text("id", a.id)
+    j.maybe_text("name", a.name)
+    j.text("type", a.kind)
+    j.text("url", a.url)
+    j.maybe_text("mime_type", a.mime_type)
+    j.maybe_int("size", a.size)
+    j.maybe_text("storage_key", a.storage_key)
+    j.maybe_text("user_id", a.user_id)
+    j.int("created_at", a.created_at)
+    j.int("updated_at", a.updated_at)
+    (move j).done()
+}
+
+/// Whether `name` is one this feature gave out: a lowercase id and a picture ending.
+priv fn is_avatar_name(name: str) -> bool {
+    let at = std.text.rfind(name, ".") ?? { return false }
+    let stem: view str = name[0..at]
+    let ending: view str = name[at..]
+    if stem.len() == 0 || (ending != ".webp" && ending != ".jpg") { return false }
+    for c in stem.chars() {
+        let digit = c >= 48 && c <= 57
+        let letter = (c >= 97 && c <= 102) || (c >= 65 && c <= 70)
+        if !(digit || letter || c == 45) { return false }
+    }
+    true
+}
+
+/// Deletes assets and their files. The row goes first, so a file left behind is never served.
+priv fn drop_assets(assets: [Asset]) needs { venra.Runtime, sql.Db } fails { sql.Error } {
+    for a in assets {
+        let _ = sql"DELETE FROM assets WHERE id = ${a.id}".exec()?
+        if a.storage_key is .Some(key) { let _ = venra.Runtime.delete_file(key) }
+    }
+}
+
+/// Removes pictures whose account is gone, such as after a crash between the two steps of a deletion.
+priv fn remove_orphans() -> Option<str> needs { venra.Runtime, sql.Db } fails { sql.Error } {
+    let orphans = sql"${asset_fields()} WHERE user_id IS NULL OR user_id NOT IN (SELECT id FROM users)".query_as<Asset>()?
+    drop_assets(orphans)?
+    if orphans.len() > 0 { .Some("{\"removed\":${orphans.len()}}") } else { .None }
+}
+
+/// Whether the bytes start the way files of this type do.
+priv fn matches_kind(b: [u8], kind: str) -> bool {
+    match kind {
+        "image/jpeg" => b.len > 3 && b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff,
+        "image/png" => b.len > 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4e && b[3] == 0x47,
+        "image/gif" => b.len > 4 && b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38,
+        "image/webp" => b.len > 12 && b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46 && b[8] == 0x57 && b[9] == 0x45 && b[10] == 0x42 && b[11] == 0x50,
+        _ => false,
+    }
+}
+
+priv struct Picture { bytes: Vec<u8>, kind: str, ending: str }
+
+priv fn has_transparency(picture: image.Image) -> bool {
+    let at: u64 = 3
+    while at < picture.pixels.len() {
+        if picture.pixels[at] != 255 { return true }
+        at = at + 4
+    }
+    false
+}
+
+/// Fits the picture inside 1200 by 1200 and encodes it again, which also drops any hidden data.
+/// Photos become JPEG; pictures with transparency become WebP.
+priv fn prepared(bytes: [u8]) -> Picture fails { image.Error } {
+    let source = image.decode(bytes, image.Caps { max_pixels: MAX_PIXELS })?
+    let longest = if source.w > source.h { source.w } else { source.h }
+    let fitted = if longest > AVATAR_SIDE {
+        let w = (source.w.to_u64() * AVATAR_SIDE.to_u64() + longest.to_u64() / 2) / longest.to_u64()
+        let h = (source.h.to_u64() * AVATAR_SIDE.to_u64() + longest.to_u64() / 2) / longest.to_u64()
+        image.resize(source, if w < 1 { 1 } else { w.to_u32() }, if h < 1 { 1 } else { h.to_u32() })?
+    } else { move source }
+    if has_transparency(fitted) { return Picture { bytes: image.webp_encode(fitted)?, kind: "image/webp", ending: "webp" } }
+    Picture { bytes: image.jpeg_encode_420(fitted, 80)?, kind: "image/jpeg", ending: "jpg" }
+}
+
+priv fn upload_avatar(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let .Some(file) = c.upload("file") else { fail venra.refusal(400, "FILE_REQUIRED", "Avatar file is required") }
+    if file.bytes.len() > MAX_AVATAR { fail venra.refusal(413, "FILE_TOO_LARGE", "File too large (max 5MB)") }
+    let kinds: Vec<str> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
+    if !kinds.contains(file.kind) { fail venra.refusal(400, "INVALID_FILE_TYPE", "Invalid file type") }
+    if !matches_kind(file.bytes, file.kind) { fail venra.refusal(400, "INVALID_FILE_TYPE", "Invalid file") }
+    let picture = try { prepared(file.bytes)? } catch { _ => fail venra.refusal(400, "UPLOAD_FAILED", "Image processing failed") }
+
+    let name = "${venra.new_id()?}.${picture.ending}"
+    let key = "avatars/$name"
+    let size = picture.bytes.len().to_i64()
+    let kind = picture.kind.clone()
+    venra.Runtime.put_file(key, picture.bytes)?
+    let now = venra.Runtime.now()
+    let asset = Asset {
+        id: venra.new_id()?,
+        name: .Some(name.clone()),
+        kind: "image",
+        url: "$AVATAR_PATH$name",
+        mime_type: .Some(kind),
+        size: .Some(size),
+        storage_key: .Some(key.clone()),
+        user_id: .Some(me.id.clone()),
+        created_at: now,
+        updated_at: now,
+    }
+    let _ = sql"INSERT INTO assets (id, name, type, url, mime_type, size, storage_key, user_id, created_at, updated_at) VALUES (${asset.id}, ${asset.name}, ${asset.kind}, ${asset.url}, ${asset.mime_type}, ${asset.size}, ${asset.storage_key}, ${asset.user_id}, $now, $now)".exec()?
+    // A new picture is not a form edit: it applies whatever the revision, and raises it.
+    let saved = venra.update_account(me.id, venra.AccountPatch { avatar: .Some(asset.url.clone()) })?
+    if saved is .Missing {
+        drop_assets([asset])?
+        fail venra.refusal(400, "UPLOAD_FAILED", "Image processing failed")
+    }
+    // Only the picture this one replaced goes; another upload may be under way.
+    if me.avatar is .Some(old) {
+        let previous: Vec<Asset> = []
+        for a in assets_of(me.id)? { if a.url == old { previous.push(a.clone()) } }
+        drop_assets(previous)?
+    }
+    venra.publish_to(USERS_CHANGED, [me.id.clone()])?
+    venra.done("Avatar uploaded", "{\"asset\":${asset_json(asset)},\"url\":${venra.quoted(asset.url)}}")
+}
+
+priv fn serve_avatar(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { sql.Error } {
+    let name = c.param(0)
+    if !is_avatar_name(name) { return venra.Answer { status: 403, payload: .Plain { text: "Access denied" } } }
+    let gone = venra.Answer { status: 404, payload: .Plain { text: "Not found" } }
+    let url = "$AVATAR_PATH$name"
+    let .Some(asset) = sql"${asset_fields()} WHERE url = $url".query_opt<Asset>()? else { return gone }
+    let .Some(key) = asset.storage_key else { return gone }
+    let .Some(bytes) = venra.Runtime.get_file(key) else { return gone }
+    c.header("Cache-Control", "public, max-age=31536000, immutable")
+    venra.Answer { status: 200, payload: .File { kind: asset.mime_type ?? "application/octet-stream", bytes } }
+}

@@ -1,0 +1,24 @@
+namespace app
+
+test "only accounts with the permission see the activity log" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        Users,
+        ActivityLog,
+    } {
+        venra.try_out()?
+        assert venra.visitor().get("/api/activity")?.status == 401
+        assert venra.account_with("Budi", [])?.get("/api/activity")?.status == 403
+        let reader = venra.account_with("Sari", ["activity.view"])?
+        assert reader.get("/api/activity")?.status == 200
+
+        let made = venra.administrator()?.send(.Post, "/api/users", "{\"name\":\"Tono\",\"email\":\"tono@example.com\",\"password\":\"rahasia123\",\"roles\":[]}")?
+        assert made.status == 201
+        assert reader.get("/api/activity")?.body_text()?.contains("Tono")
+    }
+}

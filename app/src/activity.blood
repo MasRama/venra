@@ -1,0 +1,125 @@
+namespace app
+
+priv const ACTIVITY_RECORDED: str = "activity.recorded"
+/// Most events one upkeep run deletes, so a backlog never holds up the database.
+priv const PRUNE_LIMIT: i64 = 10_000
+priv const DAY_MS: i64 = 86_400_000
+
+@derive(sql.Row)
+priv struct Event {
+    id: str,
+    action: str,
+    resource: str,
+    actor_id: Option<str>,
+    target_id: Option<str>,
+    target_label: Option<str>,
+    metadata_json: str,
+    occurred_at: i64,
+}
+
+priv fn declare_activity(mut app: venra.App, days: str) {
+    app.begin("activity")
+    for m in activity_migrations() { app.migration(m.0, m.1) }
+    app.permission("activity", "view", "View Activity", .Some("View application authentication and administration activity history"))
+    app.get("/api/activity", "list", .Permission { slug: "activity.view" })
+    app.topic(ACTIVITY_RECORDED, .Some(.Permission { slug: "activity.view" }))
+    app.task("retention", DAY_MS)
+    let n = std.text.parse_i64(days) ?? -1
+    if n < 0 || n > 36_500 { app.problems.push("ACTIVITY_RETENTION_DAYS: expected a whole number from 0 to 36500, received \"$days\"") }
+}
+
+/// Days to keep events; `0` keeps them for good.
+priv fn retention_days() -> str needs { venra.Runtime } { venra.Runtime.env("ACTIVITY_RETENTION_DAYS") ?? "365" }
+
+priv fn event_json(e: Event) -> str {
+    let j = venra.Json.object()
+    j.text("id", e.id)
+    j.text("action", e.action)
+    j.text("resource", e.resource)
+    j.maybe_text("actorId", e.actor_id)
+    j.maybe_text("targetId", e.target_id)
+    j.maybe_text("targetLabel", e.target_label)
+    let facts = std.json.Value.parse(e.metadata_json) ?? .Null
+    j.raw("metadata", if facts.is_object() { e.metadata_json.clone() } else { "{}" })
+    j.int("occurredAt", e.occurred_at)
+    (move j).done()
+}
+
+priv fn filled(value: Option<str>) -> Option<str> {
+    match value { .Some(v) => if v.len() > 0 { .Some(v.clone()) } else { .None }, .None => .None }
+}
+
+priv fn list_activity(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let filter = venra.TextRule { max: 120, max_message: "Filter must be at most 120 characters" }
+    let form = venra.Input.blank()
+    let page = form.whole("page", c.ask("page"), 1, 1_000_000) ?? 1
+    let limit = form.whole("limit", c.ask("limit"), 1, 100) ?? 20
+    let action = filled(form.given("action", c.ask("action"), filter))
+    let actor = filled(form.given("actorId", c.ask("actorId"), filter))
+    let since = form.whole("from", c.ask("from"), 0)
+    let until = form.whole("to", c.ask("to"), 0)
+    form.check()?
+    let rule = sql.join_queries([
+        sql"WHERE 1 = 1",
+        sql.opt(action, |v| sql" AND action = $v"),
+        sql.opt(actor, |v| sql" AND actor_id = $v"),
+        sql.opt(since, |v| sql" AND occurred_at >= $v"),
+        sql.opt(until, |v| sql" AND occurred_at <= $v"),
+    ], "")
+    let offset = (page - 1) * limit
+    let events = sql"SELECT id, action, resource, actor_id, target_id, target_label, metadata_json, occurred_at FROM activity_events $rule ORDER BY occurred_at DESC, id DESC LIMIT $limit OFFSET $offset".query_as<Event>()?
+    let total = sql"SELECT count(*) FROM activity_events $rule".scalar<i64>()?
+    let list = venra.Json.list()
+    for e in events { list.item(event_json(e)) }
+    let actions = venra.Json.list()
+    for a in venra.Runtime.app().activities {
+        let one = venra.Json.object()
+        one.text("action", a.action)
+        one.text("label", a.label)
+        one.text("kind", a.kind.word())
+        actions.item((move one).done())
+    }
+    let j = venra.Json.object()
+    j.raw("activities", (move list).done())
+    j.int("total", total)
+    j.int("page", page)
+    j.int("limit", limit)
+    j.raw("actions", (move actions).done())
+    venra.done("OK", (move j).done())
+}
+
+priv fn record(a: venra.Activity) needs { venra.Runtime, sql.Db } fails { sql.Error, venra.Trouble } {
+    let id = venra.new_id()?
+    let now = venra.Runtime.now()
+    let _ = sql"INSERT INTO activity_events (id, action, resource, actor_id, target_id, target_label, metadata_json, occurred_at) VALUES ($id, ${a.action}, ${a.resource}, ${a.actor}, ${a.target}, ${a.label}, ${a.metadata}, $now)".exec()?
+    venra.publish(ACTIVITY_RECORDED)?
+}
+
+/// Deletes one batch of events older than the retention period.
+priv fn prune() -> Option<str> needs { venra.Runtime, sql.Db } fails { sql.Error } {
+    let days = std.text.parse_i64(retention_days()) ?? 0
+    if days == 0 { return .None }
+    let before = venra.Runtime.now() - days * DAY_MS
+    let n = sql"DELETE FROM activity_events WHERE id IN (SELECT id FROM activity_events WHERE occurred_at < $before ORDER BY occurred_at ASC, id ASC LIMIT $PRUNE_LIMIT)".exec()?
+    if n > 0 { .Some("{\"removed\":$n,\"retentionDays\":$days}") } else { .None }
+}
+
+/// Keeps a history of what every feature reports and shows it to those who may see it.
+pub layer ActivityLog: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare_activity(mut app, retention_days())
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "activity" { return venra.Feature.handle(mut c)? }
+        list_activity(c)?
+    }
+    fn observe(activity: venra.Activity) fails { sql.Error, venra.Trouble } {
+        venra.Feature.observe(activity)?
+        record(activity)?
+    }
+    fn maintain(feature: str, task: str) -> Option<str> fails { venra.Trouble, sql.Error } {
+        if feature != "activity" { return venra.Feature.maintain(feature, task)? }
+        prune()?
+    }
+}
