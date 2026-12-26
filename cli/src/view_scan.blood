@@ -1,0 +1,115 @@
+namespace cli
+
+/// Where a template stands in its HTML. It decides how a value may be shown there.
+@derive(Copy, Eq)
+priv enum Place { Text, TagName, Tag, Name, Equals, Value, Bare, Raw, Comment }
+
+/// Follows the HTML of a template one byte at a time.
+priv struct Scan {
+    place: Place = .Text,
+    tag: str = "",
+    closing: bool = false,
+    attr: str = "",
+    quote: u8 = 0,
+    /// The attribute's value holds something already.
+    begun: bool = false,
+    /// What the template itself wrote at the start of the attribute's value.
+    head: str = "",
+}
+
+priv fn blank(b: u8) -> bool { b == 32 || b == 9 || b == 10 || b == 12 || b == 13 }
+
+priv fn has_at(text: [u8], at: u64, word: str) -> bool {
+    let w: [u8] = word
+    if at + w.len > text.len { return false }
+    for i in 0..w.len { if std.text.ascii_lower(text[at + i]) != w[i] { return false } }
+    true
+}
+
+priv fn end_tag(mut s: Scan) {
+    s.place = if !s.closing && (s.tag == "script" || s.tag == "style") { .Raw } else { .Text }
+}
+
+priv fn step(mut s: Scan, text: [u8], at: u64) {
+    let b = text[at]
+    match s.place {
+        .Text => {
+            if b != 60 { return }
+            if has_at(text, at, "<!--") {
+                s.place = .Comment
+                return
+            }
+            let next = if at + 1 < text.len { text[at + 1] } else { 0 }
+            if next == 47 || std.text.is_ascii_alpha(next) {
+                s.place = .TagName
+                s.tag = ""
+                s.closing = next == 47
+            }
+        }
+        .TagName => {
+            if b == 62 { end_tag(mut s) } else if blank(b) || (b == 47 && s.tag.len() > 0) { s.place = .Tag } else if b != 47 {
+                std.text.push_scalar(mut s.tag, std.text.ascii_lower(b).to_u32())
+            }
+        }
+        .Tag => {
+            if b == 62 { end_tag(mut s) } else if b == 61 { s.place = .Equals } else if !blank(b) && b != 47 {
+                s.place = .Name
+                s.attr = ""
+                push_name(mut s, b)
+            }
+        }
+        .Name => {
+            if b == 61 { s.place = .Equals } else if blank(b) || b == 47 { s.place = .Tag } else if b == 62 { end_tag(mut s) } else { push_name(mut s, b) }
+        }
+        .Equals => {
+            if blank(b) { return }
+            if b == 34 || b == 39 {
+                s.place = .Value
+                s.quote = b
+                s.begun = false
+                s.head = ""
+            } else if b == 62 { end_tag(mut s) } else { s.place = .Bare }
+        }
+        .Value => {
+            if b == s.quote { s.place = .Tag } else {
+                s.begun = true
+                if b > 32 && b < 128 && s.head.len() < 11 { std.text.push_scalar(mut s.head, std.text.ascii_lower(b).to_u32()) }
+            }
+        }
+        .Bare => { if blank(b) { s.place = .Tag } else if b == 62 { end_tag(mut s) } }
+        .Raw => {
+            if b == 60 && has_at(text, at, "</${s.tag}") {
+                s.place = .TagName
+                s.tag = ""
+                s.closing = true
+            }
+        }
+        .Comment => { if b == 62 && at >= 2 && text[at - 1] == 45 && text[at - 2] == 45 { s.place = .Text } }
+    }
+}
+
+priv fn push_name(mut s: Scan, b: u8) {
+    if b < 128 { std.text.push_scalar(mut s.attr, std.text.ascii_lower(b).to_u32()) }
+}
+
+/// Attributes that hold an address a browser may follow. So does `data-then`, which `/venra.js` follows.
+priv const ADDRESSES: [str; 9] = ["href", "src", "action", "formaction", "poster", "cite", "data", "ping", "xlink:href"]
+
+/// The `Markup` method that shows a value here, or why none can.
+priv fn method_at(s: Scan) -> str fails { Problem } {
+    match s.place {
+        .Text => "put",
+        .Value => {
+            if s.attr.starts_with("on") { fail problem("{{ }} cannot stand in ${s.attr}: it would become part of a script. Put the value in a data- attribute and read it from there.") }
+            if s.attr == "style" || s.attr == "srcdoc" { fail problem("{{ }} cannot stand in ${s.attr}. Choose a class instead.") }
+            let address = s.attr.starts_with("data-then")
+            for a in ADDRESSES { if a == s.attr { address = true } }
+            if address && s.head == "javascript:" { fail problem("{{ }} cannot stand in a javascript: address. Put the value in a data- attribute and read it from there.") }
+            if !address { "put" } else if s.begun { "part" } else { "link" }
+        }
+        .Bare | .Equals => fail problem("Put quotes around the value of ${s.attr}: ${s.attr}=\"{{ .. }}\""),
+        .Raw => fail problem("{{ }} cannot stand inside <${s.tag}>. Put the value in a data- attribute and read it from there."),
+        .Comment => fail problem("{{ }} cannot stand in an HTML comment. Use {{-- --}} for notes."),
+        .TagName | .Tag | .Name => fail problem("{{ }} can stand in text or in a quoted value, not in a tag. For an attribute without a value write name?=\"{{ condition }}\"."),
+    }
+}

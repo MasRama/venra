@@ -79,7 +79,12 @@ pub fn create_app(order: Order) -> u8 needs { std.sys.Fs, std.sys.Process, std.s
         let path = "${order.folder}/${f.0}"
         std.sys.Fs.make_dir_all(part(path, 0, std.text.rfind(path, "/") ?? 0))?
         let text = std.text.replace(std.text.replace(f.1, "{{name}}", name), "{{title}}", title(name))
-        std.sys.Fs.write_atomic(path, std.text.replace(std.text.replace(text, "{{url}}", order.url), "{{pin}}", pin(order.version)))?
+        text = std.text.replace(std.text.replace(text, "{{url}}", order.url), "{{pin}}", pin(order.version))
+        std.sys.Fs.write_atomic(path, text)?
+        if f.0.ends_with(ENDING) {
+            let stem = std.text.strip_suffix(std.text.strip_prefix(f.0, "src/") ?? "", ENDING) ?? ""
+            std.sys.Fs.write_atomic(made_path(path), compile_views(f.0, "app.$stem", text)?)?
+        }
     }
     say("Created ${order.folder}. Fetching the framework...")
     if !succeeds("blood", ["pkg", "lock"], order.folder)? {
@@ -90,7 +95,7 @@ Next:
   cd ${order.folder}
   venra make feature notes
   blood run app.main -- setup
-  blood run app.main
+  venra dev
 """)
     0
 }

@@ -1,0 +1,71 @@
+namespace cli
+
+priv fn body(template: str) -> str fails { Problem } {
+    let code = compile_views("src/t.venra", "app.t", "@view t(x: str)\n$template\n@end\n")?
+    let from = std.text.find(code, "venra.Markup.new()\n") ?? 0
+    let rest: view str = code[from + 19..]
+    rest.to_owned()
+}
+
+priv fn refused_with(template: str) -> str {
+    try { body(template)? } catch { Problem { what } => what }
+}
+
+test "a template becomes one function for each view" {
+    let code = compile_views("src/notes.venra", "app.notes", "@view list(notes: [Note])\n<ul>\n  @for note in notes\n    <li class=\"note\">{{ note.title }}</li>\n  @empty\n    <li>None</li>\n  @end\n</ul>\n@end\n")?
+    assert code.trim() == """
+// Made by `venra views` from src/notes.venra. Change that file, not this one.
+namespace app.notes
+
+priv fn list(notes: [Note]) -> venra.Html { // src/notes.venra:1
+    let venra_out = venra.Markup.new()
+    venra_out.raw("<ul>\\n")
+    let venra_none1 = true
+    for note in notes { // src/notes.venra:3
+        venra_out.raw("    <li class=\\"note\\">")
+        venra_out.put(note.title) // src/notes.venra:4
+        venra_out.raw("</li>\\n")
+        venra_none1 = false
+    }
+    if venra_none1 {
+        venra_out.raw("    <li>None</li>\\n")
+    }
+    venra_out.raw("</ul>\\n")
+    (move venra_out).html()
+}
+"""
+}
+
+test "a value is shown the way its place in the HTML needs" {
+    assert body("<a href=\"{{ x }}\">{{ x }}</a>")?.contains(".link(x)")
+    assert body("<a href=\"/n/{{ x }}?q={{ x }}\">")?.split(".part(x)").len() == 3
+    assert body("<form data-then-done=\"{{ x }}\">")?.contains(".link(x)")
+    assert body("<a class/href=\"{{ x }}\">")?.contains(".link(x)")
+    assert body("<p title='{{ x }}'>")?.contains(".put(x)")
+    assert body("<input\n  disabled?=\"{{ x == \"}}\" }}\" name=\"a\">")?.contains(".raw(\"<input\")\n    venra_out.flag(\"disabled\", x == \"}}\") // src/t.venra:3\n    venra_out.raw(\" name=")
+}
+
+test "a value cannot stand where it could become code" {
+    for bad in [
+        "<script>let a = '{{ x }}'</script>", "<style>a { color: {{ x }} }</style>", "<b onclick=\"{{ x }}\">",
+        "<b style=\"{{ x }}\">", "<iframe srcdoc=\"{{ x }}\">", "<a href={{ x }}>", "<{{ x }}>", "<b {{ x }}>", "<!-- {{ x }} -->",
+        "<script/defer>{{ x }}</script>", "<b a/onclick=\"{{ x }}\">", "<a href=\" JavaScript:go('{{ x }}')\">",
+    ] { assert refused_with(bad).starts_with("src/t.venra:2: ") }
+    assert body("<script>if (a) { b = {} }</script>\n<style>\n@media print { a { color: red } }\n</style>")?.contains("@media print")
+}
+
+test "conditions, notes, names and wrapping" {
+    let code = body("{{-- a\nnote --}}\n@if x is .Some(v)\n{{ v }}\n@elseif y\nB\n@else\nC $$1\n@end\n@let n = 1\n@wrap app.layout.shell(\"T\")\n<p>\n@end\n@wrap plain()\n@end")?
+    for part in [
+        "if x is .Some(v) { // src/t.venra:4\n", "} else if y { // src/t.venra:6\n", "} else {\n", "C $$$$1", "let n = 1 // src/t.venra:11\n",
+        "venra_out.put(app.layout.shell(\"T\", (move venra_out1).html())) // src/t.venra:12\n", "venra_out.put(plain((move venra_out2).html()))",
+    ] { assert code.contains(part) }
+}
+
+test "mistakes name their line" {
+    assert refused_with("a\n@foreach b").starts_with("src/t.venra:3: Unknown directive @foreach")
+    assert refused_with("@if x\nb").contains("src/t.venra:1: This is not closed")
+    assert refused_with("@else").contains("directly inside @if")
+    assert refused_with("{{ x").contains("not closed with }}")
+    assert refused_with("@end\nstray").contains("stands outside a view")
+}

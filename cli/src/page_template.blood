@@ -1,0 +1,221 @@
+namespace cli
+
+priv const APP_PAGES: str = r##"namespace app.pages
+
+priv fn declare(mut app: venra.App) {
+    app.begin("pages")
+    app.get("/", "home", .SignedIn)
+    app.get("/sign-in", "sign-in", .Public)
+}
+
+/// Shows the step of signing in that comes next. Pages send visitors here when they have to sign in.
+priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
+    let next = venra.local_path(c.ask("next") ?? "/")
+    if c.actor is .Some(me) {
+        if me.must_change_password { return venra.page(new_password(next)) }
+        return c.go_to(next)
+    }
+    venra.page(match c.ask("step") ?? "" {
+        "code" => code(next),
+        "recovery" => recovery(next),
+        _ => sign_in(next),
+    })
+}
+
+pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "pages" { return venra.Feature.handle(mut c)? }
+        match c.route {
+            "home" => venra.page(home(c.viewer()?)),
+            _ => sign_in_page(mut c),
+        }
+    }
+    fn problem(status: u16, message: str) -> Option<venra.Html> { .Some(problem(status.to_u64(), message)) }
+    ..
+}
+"##
+
+priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
+@wrap app.layout.shell("Home", me)
+<h1>Hello, {{ me.name }}</h1>
+<p>You are signed in as {{ me.email }}.</p>
+<h2>You may</h2>
+<ul>
+  @for slug in me.permissions()
+  <li>{{ slug }}</li>
+  @empty
+  <li>Nothing beyond this page yet</li>
+  @end
+</ul>
+@end
+@end
+
+@view sign_in(next: str)
+@wrap app.layout.bare("Sign in")
+<h1>{{title}}</h1>
+<form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
+  <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button>Sign in</button>
+  <p data-error role="alert"></p>
+</form>
+@end
+@end
+
+@view code(next: str)
+@wrap app.layout.bare("Enter your code")
+<h1>Enter your code</h1>
+<form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
+  <label>Code from your authenticator app <input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus></label>
+  <button>Continue</button>
+  <p data-error role="alert"></p>
+</form>
+<p><a href="/sign-in?step=recovery&amp;next={{ next }}">Use a recovery code</a></p>
+@end
+@end
+
+@view recovery(next: str)
+@wrap app.layout.bare("Enter a recovery code")
+<h1>Enter a recovery code</h1>
+<form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
+  <label>Recovery code <input name="recovery_code" autocomplete="off" required autofocus></label>
+  <button>Continue</button>
+  <p data-error role="alert"></p>
+</form>
+<p><a href="/sign-in?step=code&amp;next={{ next }}">Use your authenticator app</a></p>
+@end
+@end
+
+@view new_password(next: str)
+@wrap app.layout.bare("Choose a password")
+<h1>Choose a password</h1>
+<p>Your password is temporary. Choose your own before you continue.</p>
+<form action="/api/auth/change-password" method="post" data-then="{{ next }}">
+  <label>Temporary password <input name="current_password" type="password" autocomplete="current-password" required autofocus></label>
+  <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+  <button>Save password</button>
+  <p data-error role="alert"></p>
+</form>
+@end
+@end
+
+@view problem(status: u64, message: str)
+@wrap app.layout.bare(message)
+<h1>{{ message }}</h1>
+<p>Error {{ status }}. <a href="/">Go to the start page</a></p>
+@end
+@end
+"##
+
+priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, body: venra.Html)
+@wrap page(title)
+<header>
+  <nav aria-label="Main">
+    <a href="/" class="name">{{title}}</a>
+  </nav>
+  <form action="/api/auth/logout" method="post" data-then="/sign-in">
+    <button class="quiet">Sign out</button>
+  </form>
+</header>
+<main>
+{{ body }}
+</main>
+@end
+@end
+
+@pub view bare(title: str, body: venra.Html)
+@wrap page(title)
+<main class="narrow">
+{{ body }}
+</main>
+@end
+@end
+
+@view page(title: str, body: venra.Html)
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ title }} - {{title}}</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/venra.js" type="module"></script>
+</head>
+<body>
+{{ body }}
+</body>
+</html>
+@end
+"##
+
+priv const APP_PAGES_TESTS: str = r##"namespace app.pages
+
+test "pages ask visitors to sign in, and greet those who did" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        Pages,
+    } {
+        venra.try_out()?
+        let turned = venra.visitor().get("/")?
+        assert turned.status == 303 && turned.header("location") == .Some("/sign-in?next=%2F")
+        assert venra.visitor().get("/sign-in?next=//elsewhere.example")?.body_text()?.contains("data-then=\"/\"")
+        assert venra.visitor().get("/nowhere")?.status == 404
+        let reader = venra.account_with("<b>Reader</b>", [])?
+        assert reader.get("/")?.body_text()?.contains("Hello, &lt;b&gt;Reader&lt;/b&gt;")
+        assert reader.get("/sign-in?next=/")?.status == 303
+    }
+}
+"##
+
+priv const APP_STYLE: str = r##":root {
+  color-scheme: light dark;
+  --ground: light-dark(#ffffff, #16181b);
+  --ink: light-dark(#1b1d20, #ececec);
+  --muted: light-dark(#5c6166, #a2a7ad);
+  --line: light-dark(#c9ccd0, #44484e);
+  --accent: light-dark(#0b5d4c, #58c2a8);
+  --on-accent: light-dark(#ffffff, #10211d);
+  --wrong: light-dark(#a32619, #ff9d8f);
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; overflow-wrap: anywhere; }
+header, main { width: min(100% - 2.5rem, 44rem); margin-inline: auto; }
+header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1.5rem; padding-block: 1rem; border-bottom: 1px solid var(--line); }
+nav { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; }
+nav a { padding-block: .5rem; color: var(--muted); text-decoration: none; }
+nav a:hover, nav a[aria-current="page"] { color: var(--ink); text-decoration: underline; text-underline-offset: .375rem; }
+nav .name { color: var(--ink); font-weight: 700; }
+main { padding-block: 3rem 4rem; }
+main.narrow { width: min(100% - 2.5rem, 24rem); padding-top: 12vh; }
+h1 { margin: 0 0 1.5rem; font-size: 1.75rem; line-height: 1.2; }
+h2 { margin: 2rem 0 .5rem; font-size: 1rem; }
+a { color: var(--accent); }
+label { display: grid; gap: .375rem; font-weight: 500; }
+input, button { min-height: 2.75rem; border-radius: 6px; font: inherit; }
+input { width: 100%; padding: 0 .75rem; border: 1px solid var(--line); background: transparent; color: inherit; }
+input[aria-invalid] { border-color: var(--wrong); }
+button { padding: 0 1.25rem; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
+button.quiet { padding: 0 .75rem; border: 1px solid var(--line); background: transparent; color: inherit; font-weight: 500; }
+form[aria-busy="true"] button { opacity: .6; cursor: default; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+main > form { display: grid; gap: 1.25rem; margin-bottom: 1.5rem; }
+[data-error] { margin: 0; color: var(--wrong); }
+[data-error]:empty { display: none; }
+.add { grid-template-columns: 1fr auto; align-items: end; }
+.add [data-error] { grid-column: 1 / -1; }
+.list { margin: 0; padding: 0; list-style: none; }
+.list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .75rem; border-bottom: 1px solid var(--line); }
+.steps { display: flex; gap: 1.5rem; margin-top: 1.5rem; }
+"##

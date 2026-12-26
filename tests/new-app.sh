@@ -23,6 +23,7 @@ cd shop
 ../venra make feature notes
 ../venra make feature stock-items
 if ../venra make feature notes 2>/dev/null; then echo "An existing feature was overwritten" >&2; exit 1; fi
+../venra views --check
 blood check
 blood test
 blood build app.main -o shop
@@ -33,7 +34,9 @@ server=$!
 for _ in $(seq 50); do
     if curl -fs "http://127.0.0.1:$port/ready" > /dev/null; then
         [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/notes")" = 401 ]
-        grep -q '<title>Shop</title>' <<< "$(curl -fs "http://127.0.0.1:$port/")"
+        [ "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/notes")" = "303 http://127.0.0.1:$port/sign-in?next=%2Fnotes" ]
+        grep -q '<title>Sign in - Shop</title>' <<< "$(curl -fs "http://127.0.0.1:$port/sign-in")"
+        curl -fs -o /dev/null "http://127.0.0.1:$port/venra.js"
         echo "ok: a new application works"
         exit 0
     fi

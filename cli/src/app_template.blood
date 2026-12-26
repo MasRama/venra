@@ -5,11 +5,15 @@ priv fn app_files() -> Vec<(str, str)> {
     [
         ("package.blood", APP_PACKAGE),
         ("src/main.blood", APP_MAIN),
-        ("web/index.html", APP_PAGE),
+        ("src/pages.blood", APP_PAGES),
+        ("src/pages.venra", APP_PAGE_VIEWS),
+        ("src/pages_tests.blood", APP_PAGES_TESTS),
+        ("src/layout.venra", APP_LAYOUT),
         ("web/style.css", APP_STYLE),
-        ("web/app.js", APP_SCRIPT),
         (".env.example", APP_ENV),
         (".gitignore", APP_IGNORE),
+        (".gitattributes", APP_ATTRIBUTES),
+        (".vscode/settings.json", APP_EDITOR),
         ("README.md", APP_README),
     ]
 }
@@ -57,6 +61,7 @@ pub fn main() -> u8 {
                 venra.Runtime.Live(config, vars),
                 venra.Feature.Base,
                 venra.Auth(.Closed),
+                app.pages.Pages,
             } { venra.run() }
         } catch {
             std.sys.IoError { .. } => 1,
@@ -67,151 +72,6 @@ pub fn main() -> u8 {
         }
     }
 }
-"##
-
-priv const APP_PAGE: str = r##"<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{title}}</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="/style.css">
-  <script src="/app.js" defer></script>
-</head>
-<body>
-  <main>
-    <h1>{{title}}</h1>
-
-    <form id="sign-in" hidden>
-      <label>Email <input name="email" type="email" autocomplete="username" required></label>
-      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-      <button>Sign in</button>
-    </form>
-
-    <form id="two-factor" hidden>
-      <label>Code from your authenticator app <input name="code" autocomplete="one-time-code" required></label>
-      <button>Continue</button>
-    </form>
-
-    <form id="new-password" hidden>
-      <p>Choose your own password before you continue.</p>
-      <label>Temporary password <input name="current_password" type="password" autocomplete="current-password" required></label>
-      <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
-      <button>Save password</button>
-    </form>
-
-    <section id="home" hidden>
-      <p>Signed in as <strong id="who"></strong></p>
-      <h2>You may</h2>
-      <ul id="permissions"></ul>
-      <button id="sign-out" type="button">Sign out</button>
-    </section>
-
-    <p id="message" role="alert"></p>
-  </main>
-</body>
-</html>
-"##
-
-priv const APP_STYLE: str = r##":root {
-  color-scheme: light dark;
-  --ground: light-dark(#ffffff, #16181b);
-  --ink: light-dark(#1b1d20, #ececec);
-  --muted: light-dark(#5c6166, #a2a7ad);
-  --line: light-dark(#c9ccd0, #44484e);
-  --accent: light-dark(#0b5d4c, #58c2a8);
-  --on-accent: light-dark(#ffffff, #10211d);
-  --wrong: light-dark(#a32619, #ff9d8f);
-}
-
-* { box-sizing: border-box; }
-[hidden] { display: none !important; }
-body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.5 system-ui, sans-serif; }
-main { width: min(100% - 2.5rem, 24rem); margin: 12vh auto 4rem; }
-h1 { margin: 0 0 2rem; font-size: 1.75rem; line-height: 1.2; }
-h2 { margin: 2rem 0 .5rem; font-size: 1rem; }
-form { display: grid; gap: 1.25rem; }
-form p { margin: 0; }
-label { display: grid; gap: .375rem; font-weight: 500; }
-input, button { min-height: 2.75rem; border-radius: 6px; font: inherit; }
-input { width: 100%; padding: 0 .75rem; border: 1px solid var(--line); background: transparent; color: inherit; }
-button { padding: 0 1.25rem; border: 0; background: var(--accent); color: var(--on-accent); font-weight: 600; cursor: pointer; }
-button:disabled { opacity: .6; cursor: default; }
-:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-ul { margin: 0 0 2rem; padding-left: 1.25rem; color: var(--muted); }
-strong { overflow-wrap: anywhere; }
-#message { min-height: 1.5rem; color: var(--wrong); }
-"##
-
-priv const APP_SCRIPT: str = r##"const part = (id) => document.getElementById(id);
-
-const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
-
-async function call(method, path, body) {
-  if (method !== 'GET' && !cookie('csrf_token')) await fetch('/api/auth/csrf');
-  const res = await fetch(path, {
-    method,
-    headers: { 'X-CSRF-Token': cookie('csrf_token'), ...(body && { 'Content-Type': 'application/json' }) },
-    body: body && JSON.stringify(body),
-  });
-  const answer = await res.json().catch(() => ({ message: 'The server gave no usable answer.' }));
-  if (!res.ok) {
-    const first = Object.values(answer.errors ?? {}).flat()[0];
-    throw Object.assign(new Error(first ?? answer.message), { status: res.status });
-  }
-  return answer.data;
-}
-
-function show(id) {
-  for (const other of ['sign-in', 'two-factor', 'new-password', 'home']) part(other).hidden = other !== id;
-  part(id).querySelector('input')?.focus();
-}
-
-async function refresh() {
-  try {
-    const { user } = await call('GET', '/api/auth/me');
-    if (user.mustChangePassword) return show('new-password');
-    part('who').textContent = user.name;
-    part('permissions').replaceChildren(...user.permissions.map((slug) => {
-      const item = document.createElement('li');
-      item.textContent = slug;
-      return item;
-    }));
-    show('home');
-  } catch (error) {
-    if (error.status !== 401) part('message').textContent = error.message;
-    show('sign-in');
-  }
-}
-
-function onSubmit(id, send) {
-  part(id).addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const button = form.querySelector('button');
-    button.disabled = true;
-    part('message').textContent = '';
-    try {
-      const next = await send(Object.fromEntries(new FormData(form)));
-      form.reset();
-      if (next) show(next); else await refresh();
-    } catch (error) {
-      part('message').textContent = error.message;
-    }
-    button.disabled = false;
-  });
-}
-
-onSubmit('sign-in', async (fields) => (await call('POST', '/api/auth/login', fields)).twoFactorRequired && 'two-factor');
-onSubmit('two-factor', async (fields) => { await call('POST', '/api/auth/two-factor/challenge', fields); });
-onSubmit('new-password', async (fields) => { await call('POST', '/api/auth/change-password', fields); });
-part('sign-out').addEventListener('click', async () => {
-  await call('POST', '/api/auth/logout').catch((error) => { part('message').textContent = error.message; });
-  await refresh();
-});
-
-refresh();
 "##
 
 priv const APP_ENV: str = r##"# Copy to .env for development, or to .env.production beside the program on a server.
@@ -254,21 +114,35 @@ An application on Venra for Blood. The framework is a dependency in `package.blo
 ```sh
 blood pkg fetch              # after a fresh clone
 blood run app.main -- setup  # database and first administrator
-blood run app.main           # http://localhost:5555
-venra make feature notes      # a table, permissions, routes and tests
+venra dev                    # http://localhost:5555, built again after every change
+venra make feature notes     # a table, permissions, a page, an API and tests
 blood test
 venra doctor
 ```
 
 - `src/main.blood` stacks the features. `venra.Auth(.Closed)` allows no registration; `.Open` does.
 - `src/<feature>.blood` holds one feature. Each route names who may call it.
-- `web/` is the frontend. Replace it with any static build.
+- `src/<name>.venra` holds views: HTML with values and conditions. `venra views` and `venra dev` turn each one into `src/<name>.venra.blood`, which is checked like the rest of the program. Commit both.
+- `src/layout.venra` is the frame around every page, and `src/pages.*` hold the start and sign-in pages.
+- `web/` holds the files browsers fetch as they are, such as `style.css`.
+
+[How views work](https://github.com/MasRama/venra/blob/main/docs/views.md)
 
 ## Release
 
 ```sh
+venra views
 blood build app.main -o {{name}}
 ```
 
 Copy the program, `web/` and a `.env.production` with `APP_URL` to the server. Run `./{{name}} setup` once with `VENRA_ADMIN_PASSWORD` set, then `./{{name}}`.
+"##
+
+priv const APP_ATTRIBUTES: str = r##"*.venra linguist-language=HTML
+*.venra.blood linguist-generated
+"##
+
+priv const APP_EDITOR: str = r##"{
+  "files.associations": { "*.venra": "html" }
+}
 "##

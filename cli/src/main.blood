@@ -8,13 +8,18 @@ Usage: venra <command>
       name. VENRA_FRAMEWORK can hold the address instead.
   make feature <name>
       Add a feature with a table, permissions, routes and tests.
+  views [--check]
+      Turn the .venra templates in src into Blood. With --check, only report
+      those that are out of date.
+  dev
+      Run the application, and build it again whenever a file changes.
   doctor
       Check the code, the settings and the database.
   version
       Show the version.
 """
 
-priv bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock }
+priv bundle Machine = { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Signals }
 
 priv fn perform(args: Vec<str>) -> u8 needs { Machine } fails { cli.Problem, std.sys.IoError } {
     let first = args.get_cloned(0) ?? "help"
@@ -24,6 +29,11 @@ priv fn perform(args: Vec<str>) -> u8 needs { Machine } fails { cli.Problem, std
             if args.len() != 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name>") }
             cli.create_feature(args[2])?
         }
+        "views" => {
+            if args.len() > 2 || (args.len() == 2 && args[1] != "--check") { fail cli.problem("Usage: venra views [--check]") }
+            cli.views(args.len() == 2)?
+        }
+        "dev" => cli.develop()?,
         "doctor" => cli.examine()?,
         "version" | "--version" => {
             cli.say(cli.VERSION)

@@ -20,7 +20,7 @@ priv fn declare(mut app: venra.App) {
     app.activity("{{name}}.created", "{{title}}: created", .Create)
     app.activity("{{name}}.deleted", "{{title}}: deleted", .Delete)
     app.topic(CHANGED, .Some(.Permission { slug: "{{name}}.view" }))
-    app.get("/api/{{name}}", "list", .Permission { slug: "{{name}}.view" })
+{{page_route}}    app.get("/api/{{name}}", "list", .Permission { slug: "{{name}}.view" })
     app.post("/api/{{name}}", "create", .Permission { slug: "{{name}}.manage" })
     app.delete("/api/{{name}}/{id}", "delete", .Permission { slug: "{{name}}.manage" })
 }
@@ -33,16 +33,19 @@ priv fn item_json(item: Item) -> str {
     (move j).done()
 }
 
-priv fn list(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { sql.Error } {
-    let page = c.count("page", 1, 1_000_000)
-    let limit = c.count("limit", 20, 100)
-    let items = sql"SELECT id, title, created_at FROM \"{{snake}}\" ORDER BY created_at DESC, id DESC LIMIT $limit OFFSET ${(page - 1) * limit}".query_as<Item>()?
-    let total = sql"SELECT count(*) FROM \"{{snake}}\"".scalar<i64>()?
+/// Newest first. `page` counts from 1.
+priv fn items(page: i64, limit: i64) -> Vec<Item> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, title, created_at FROM \"{{snake}}\" ORDER BY created_at DESC, id DESC LIMIT $limit OFFSET ${(page - 1) * limit}".query_as<Item>()?
+}
+
+priv fn total() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM \"{{snake}}\"".scalar<i64>()? }
+
+{{page_answer}}priv fn list(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { sql.Error } {
     let all = venra.Json.list()
-    for item in items { all.item(item_json(item)) }
+    for item in items(c.count("page", 1, 1_000_000), c.count("limit", 20, 100))? { all.item(item_json(item)) }
     let j = venra.Json.object()
     j.raw("items", (move all).done())
-    j.int("total", total)
+    j.int("total", total()?)
     venra.done("OK", (move j).done())
 }
 
@@ -86,7 +89,7 @@ pub layer {{pascal}}: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db
     fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
         if c.feature != "{{name}}" { return venra.Feature.handle(mut c)? }
         match c.route {
-            "list" => list(c)?,
+{{page_match}}            "list" => list(c)?,
             "create" => create(mut c)?,
             _ => delete(mut c)?,
         }
@@ -118,10 +121,79 @@ test "{{name}} can be created, listed and deleted by those who may" {
         assert editor.send(.Post, "/api/{{name}}", first)?.status == 201
         assert reader.get("/api/{{name}}")?.body_text()?.contains("First")
 
-        let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
+{{page_test}}        let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
         assert reader.send(.Delete, "/api/{{name}}/$id")?.status == 403
         assert editor.send(.Delete, "/api/{{name}}/$id")?.status == 200
         assert reader.get("/api/{{name}}")?.body_text()?.contains("\"total\":0")
     }
 }
 "##
+
+/// What a feature adds when the application has pages of its own: the text to look for, and what goes there.
+priv const FEATURE_PAGE: [(str, str); 4] = [
+    ("{{page_route}}", r#"    app.get("/{{name}}", "page", .Permission { slug: "{{name}}.view" })
+"#),
+    ("{{page_answer}}", r#"priv fn show(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let number = c.count("page", 1, 1_000_000)
+    venra.page(page(c.viewer()?, items(number, 20)?, number, (total()? + 19) / 20))
+}
+
+"#),
+    ("{{page_match}}", r#"            "page" => show(c)?,
+"#),
+    ("{{page_test}}", r#"        assert venra.visitor().get("/{{name}}")?.status == 401
+        assert reader.get("/{{name}}")?.body_text()?.contains("<span>First</span>")
+        assert !reader.get("/{{name}}")?.body_text()?.contains("data-method=\"delete\"")
+        assert editor.get("/{{name}}")?.body_text()?.contains("data-method=\"delete\"")
+
+"#),
+]
+
+priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], number: i64, last: i64)
+@wrap app.layout.shell("{{title}}", me)
+<h1>{{title}}</h1>
+@if me.may("{{name}}.manage")
+<form action="/api/{{name}}" method="post" class="add">
+  <label>Title <input name="title" maxlength="200" autocomplete="off" required></label>
+  <button>Add</button>
+  <p data-error role="alert"></p>
+</form>
+@end
+{{-- Fetched again whenever someone changes {{name}}. --}}
+<section id="{{name}}" data-live="{{name}}.changed" aria-label="{{title}}">
+  @if items.len == 0
+  <p>Nothing here yet.</p>
+  @else
+  <ul class="list">
+    @for item in items
+    <li>
+      <span>{{ item.title }}</span>
+      @if me.may("{{name}}.manage")
+      <form action="/api/{{name}}/{{ item.id }}" method="post" data-method="delete" data-confirm="Delete {{ item.title }}?">
+        <button class="quiet" aria-label="Delete {{ item.title }}">Delete</button>
+      </form>
+      @end
+    </li>
+    @end
+  </ul>
+  @end
+  @if last > 1
+  <nav class="steps" aria-label="Pages">
+    @if number > 1
+    <a href="/{{name}}?page={{ number - 1 }}">Newer</a>
+    @end
+    @if number < last
+    <a href="/{{name}}?page={{ number + 1 }}">Older</a>
+    @end
+  </nav>
+  @end
+</section>
+@end
+@end
+"##
+
+/// A feature's link in the layout, for those who may open it.
+priv const FEATURE_LINK: str = r#"    @if me.may("{{name}}.view")
+    <a href="/{{name}}" aria-current="{{ if title == "{{title}}" { "page" } else { "false" } }}">{{title}}</a>
+    @end
+"#

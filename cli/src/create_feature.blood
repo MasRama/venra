@@ -19,6 +19,13 @@ pub fn with_layer(main: str, layer: str) -> Option<str> {
     if added { .Some(out) } else { .None }
 }
 
+priv const LAYOUT: str = "src/layout.venra"
+
+priv fn filled(template: str, name: str) -> str {
+    let text = std.text.replace(std.text.replace(template, "{{name}}", name), "{{title}}", title(name))
+    std.text.replace(std.text.replace(text, "{{snake}}", snake(name)), "{{pascal}}", pascal(name))
+}
+
 /// The date and time as migrations are numbered, down to the millisecond: `20270131093000250`.
 pub fn stamp(at: std.time.Timestamp) -> str {
     let out: str = ""
@@ -49,24 +56,55 @@ priv fn sources() -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError }
     out
 }
 
+/// `layout` with `link` added at the end of its first `<nav>`, or nothing when it has none.
+pub fn with_link(layout: str, link: str) -> Option<str> {
+    let out: str = ""
+    let added = false
+    for line in layout.lines() {
+        if !added && std.text.trim(line) == "</nav>" {
+            out.push(link)
+            added = true
+        }
+        out.push("$line\n")
+    }
+    if added { .Some(out) } else { .None }
+}
+
 /// Adds a feature to the application in the current folder. Nothing that exists is overwritten.
 pub fn create_feature(name: str) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     check_feature_name(name)?
     if !std.sys.Fs.exists(MAIN)? { fail problem("There is no $MAIN here. Run this in the folder of a Venra application.") }
     let file = "src/${snake(name)}.blood"
     let tests = "src/${snake(name)}_tests.blood"
-    for path in [file.clone(), tests.clone()] {
+    let view = "src/${snake(name)}.venra"
+    for path in [file.clone(), tests.clone(), view.clone()] {
         if std.sys.Fs.exists(path)? { fail problem("Feature \"$name\" already exists at $path; nothing was overwritten.") }
     }
     let main = std.sys.Fs.read_text(MAIN) ?? { fail problem("Cannot read $MAIN.") }
     let layer = "app.${snake(name)}.${pascal(name)}"
     let time = free_stamp(std.sys.Clock.wall(), sources()?)
-    for f in [(file.clone(), FEATURE), (tests.clone(), FEATURE_TESTS)] {
-        let text = std.text.replace(std.text.replace(f.1, "{{name}}", name), "{{title}}", title(name))
-        text = std.text.replace(std.text.replace(text, "{{snake}}", snake(name)), "{{pascal}}", pascal(name))
-        std.sys.Fs.write_atomic(f.0, std.text.replace(text, "{{stamp}}", time))?
+    // Without a layout the frontend is a separate program, and the feature is only an API.
+    let pages = std.sys.Fs.exists(LAYOUT)?
+    let files: Vec<(str, str)> = [(file.clone(), FEATURE.clone()), (tests.clone(), FEATURE_TESTS.clone())]
+    if pages { files.push((view.clone(), FEATURE_VIEWS.clone())) }
+    for f in files {
+        let text = f.1.clone()
+        for piece in FEATURE_PAGE { text = std.text.replace(text, piece.0, if pages { piece.1 } else { "" }) }
+        std.sys.Fs.write_atomic(f.0, std.text.replace(filled(text, name), "{{stamp}}", time))?
+        say("Created ${f.0}")
     }
-    say("Created $file\nCreated $tests")
+    if pages {
+        let layout = std.sys.Fs.read_text(LAYOUT) ?? { fail problem("Cannot read $LAYOUT.") }
+        let link = filled(FEATURE_LINK, name)
+        match with_link(layout, link) {
+            .Some(changed) => {
+                std.sys.Fs.write_atomic(LAYOUT, changed)?
+                say("Added a link to $LAYOUT")
+            }
+            .None => say("Add this link to your layout:\n$link"),
+        }
+        let _ = update_views(true)?
+    }
     match with_layer(main, layer) {
         .Some(changed) => {
             std.sys.Fs.write_atomic(MAIN, changed)?

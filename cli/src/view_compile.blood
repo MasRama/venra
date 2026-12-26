@@ -1,0 +1,254 @@
+namespace cli
+
+/// What an `@end` closes.
+priv enum Block {
+    View,
+    /// `start` is where the loop's line begins in the code; `empty` is set once `@empty` was seen.
+    Loop { start: u64, id: u64, empty: bool },
+    If { last: bool },
+    Wrap { call: str, out: u64, line: u64 },
+}
+
+priv struct Open { block: Block, line: u64 }
+
+/// The code written so far, and the HTML not yet written to it.
+priv struct Writer { file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, line: u64 = 1 }
+
+priv fn out_name(id: u64) -> str { if id == 0 { "venra_out" } else { "venra_out$id" } }
+
+priv fn now_out(w: Writer) -> str { if w.outs.len() == 0 { "" } else { out_name(w.outs[w.outs.len() - 1]) } }
+
+/// `text` as a Blood string.
+priv fn blood_string(text: str) -> str {
+    let out: str = "\""
+    for c in text.chars() {
+        match c {
+            34 => out.push("\\\""),
+            92 => out.push("\\\\"),
+            36 => out.push("$$$$"),
+            10 => out.push("\\n"),
+            13 => out.push("\\r"),
+            9 => out.push("\\t"),
+            _ => std.text.push_scalar(mut out, c),
+        }
+    }
+    out.push("\"")
+    out
+}
+
+priv fn Writer.write_line(mut w: Writer, code: str) { w.code.push("${std.text.repeat("    ", w.open.len())}$code\n") }
+
+/// Writes a line that came from the template, naming the place so that a mistake in it is easy to find.
+priv fn Writer.write_from(mut w: Writer, code: str) { w.write_line("$code // ${w.file}:${w.line}") }
+
+priv fn Writer.flush(mut w: Writer) {
+    if w.literal.len() == 0 { return }
+    let line = "${now_out(w)}.raw(${blood_string(w.literal)})"
+    w.literal = ""
+    w.write_line(line)
+}
+
+priv fn Writer.close(mut w: Writer) -> Open fails { Problem } {
+    w.flush()
+    w.open.pop() ?? { fail problem("@end closes nothing") }
+}
+
+/// The rest of `line` when it starts with the directive `word`.
+priv fn after(line: str, word: str) -> Option<str> {
+    if line == word { return .Some("") }
+    try { .Some(std.text.strip_prefix(line, "$word ")?.trim()) } catch { std.NotFound { .. } => .None }
+}
+
+priv fn needs_text(rest: str, example: str) fails { Problem } { if rest.len() == 0 { fail problem("Write it as: $example") } }
+
+priv fn directive(mut w: Writer, line: str) fails { Problem } {
+    let inside = w.open.len() > 0
+    let shared = after(line, "@pub view")
+    if shared is .Some(_) || after(line, "@view") is .Some(_) {
+        if inside { fail problem("A view cannot start inside another one. Is an @end missing?") }
+        let rest = shared.clone() ?? after(line, "@view") ?? ""
+        if !rest.ends_with(")") || !rest.contains("(") { fail problem("Write it as: @view name(value: str)") }
+        w.code.push("\n")
+        w.write_from("${if shared is .Some(_) { "pub" } else { "priv" }} fn $rest -> venra.Html {")
+        w.open.push(Open { block: .View, line: w.line })
+        w.outs = [0]
+        w.write_line("let venra_out = venra.Markup.new()")
+        return
+    }
+    if !inside { fail problem("Only @view and @pub view can stand outside a view") }
+    if after(line, "@for") is .Some(rest) {
+        needs_text(rest, "@for item in items")?
+        w.flush()
+        let start = w.code.len()
+        w.write_from("for $rest {")
+        w.count = w.count + 1
+        w.open.push(Open { block: .Loop { start, id: w.count, empty: false }, line: w.line })
+    } else if line == "@empty" {
+        let top = w.close()?
+        match top.block {
+            .Loop { start, id, empty } if !empty => {
+                let head: view str = w.code[0..start]
+                let body: view str = w.code[start..]
+                let gap = std.text.repeat("    ", w.open.len())
+                w.code = "${head}${gap}let venra_none$id = true\n${body}${gap}    venra_none$id = false\n${gap}}\n${gap}if venra_none$id {\n"
+                w.open.push(Open { block: .Loop { start, id, empty: true }, line: top.line })
+            }
+            _ => fail problem("@empty belongs directly inside @for"),
+        }
+    } else if after(line, "@if") is .Some(rest) {
+        needs_text(rest, "@if ready")?
+        w.flush()
+        w.write_from("if $rest {")
+        w.open.push(Open { block: .If { last: false }, line: w.line })
+    } else if line == "@else" || after(line, "@elseif") is .Some(_) {
+        let top = w.close()?
+        if !(top.block is .If { last } && !last) { fail problem("$line belongs directly inside @if") }
+        let last = line == "@else"
+        if last { w.write_line("} else {") } else {
+            let rest = after(line, "@elseif") ?? ""
+            needs_text(rest, "@elseif ready")?
+            w.write_from("} else if $rest {")
+        }
+        w.open.push(Open { block: .If { last }, line: top.line })
+    } else if after(line, "@let") is .Some(rest) {
+        needs_text(rest, "@let total = items.len")?
+        w.flush()
+        w.write_from("let $rest")
+    } else if after(line, "@wrap") is .Some(rest) {
+        if !rest.ends_with(")") { fail problem("Write it as: @wrap app.layout.shell(title)") }
+        w.flush()
+        w.count = w.count + 1
+        let id = w.count
+        w.write_line("let ${out_name(id)} = venra.Markup.new()")
+        w.write_line("{")
+        w.open.push(Open { block: .Wrap { call: rest, out: id, line: w.line }, line: w.line })
+        w.outs.push(id)
+    } else if line == "@end" {
+        let top = w.close()?
+        match top.block {
+            .View => {
+                w.code.push("    (move venra_out).html()\n}\n")
+                w.outs = []
+            }
+            .Wrap { call, out, line } => {
+                let _ = w.outs.pop() ?? 0
+                w.write_line("}")
+                let head: view str = call[0..call.len() - 1]
+                let gap = if head.ends_with("(") { "" } else { ", " }
+                w.write_line("${now_out(w)}.put($head$gap(move ${out_name(out)}).html())) // ${w.file}:$line")
+            }
+            _ => w.write_line("}"),
+        }
+    } else {
+        let word = line.split(" ")[0].clone()
+        fail problem("Unknown directive $word. For the sign itself write &#64;.")
+    }
+}
+
+/// `text` without its `{{-- --}}` notes. Line ends stay, so line numbers do too.
+priv fn without_notes(text: str) -> str fails { Problem } {
+    let out: str = ""
+    let at: u64 = 0
+    while true {
+        let from = std.text.find_from(text, "{{--", at) ?? { break }
+        let to = std.text.find_from(text, "--}}", from + 4) ?? { fail problem("A {{-- note is not closed with --}}") }
+        out.push(text[at..from])
+        let note: view str = text[from..to]
+        for c in note.chars() { if c == 10 { out.push("\n") } }
+        at = to + 4
+    }
+    out.push(text[at..])
+    out
+}
+
+/// Where the `}}` that ends the value starting at `from` is. A `}}` inside a string does not count.
+priv fn value_end(text: [u8], from: u64) -> Option<u64> {
+    let i = from
+    let quoted = false
+    while i + 1 < text.len {
+        if quoted && text[i] == 92 { i = i + 1 }
+        else if text[i] == 34 { quoted = !quoted }
+        else if !quoted && text[i] == 125 && text[i + 1] == 125 {
+            // `{{ Item { n: 1 }}}` ends at the last pair.
+            while i + 2 < text.len && text[i + 2] == 125 { i = i + 1 }
+            return .Some(i)
+        }
+        i = i + 1
+    }
+    .None
+}
+
+priv fn line_ends(text: str) -> u64 {
+    let n: u64 = 0
+    for c in text.chars() { if c == 10 { n = n + 1 } }
+    n
+}
+
+priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
+    let text = without_notes(source)?
+    let bytes: [u8] = text
+    let s = Scan {}
+    let i: u64 = 0
+    while i < bytes.len {
+        if (i == 0 || bytes[i - 1] == 10) && s.place == .Text {
+            let end = std.text.find_from(text, "\n", i) ?? bytes.len
+            let line = std.text.trim(text[i..end])
+            if line.starts_with("@") || w.open.len() == 0 {
+                if line.starts_with("@") { directive(mut w, line)? }
+                else if line.len() > 0 { fail problem("This stands outside a view. Start one with @view name()") }
+                i = end + 1
+                w.line = w.line + 1
+                continue
+            }
+        }
+        if has_at(bytes, i, "{{") {
+            let end = value_end(bytes, i + 2) ?? { fail problem("{{ is not closed with }}") }
+            let value = std.text.trim(text[i + 2..end])
+            if value.len() == 0 { fail problem("{{ }} is empty") }
+            if s.place == .Text && i > 0 && bytes[i - 1] == 60 { fail problem("{{ }} cannot name a tag. For the sign itself write &lt;.") }
+            let method = method_at(s)?
+            if s.attr.ends_with("?") && s.place == .Value {
+                if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail problem("${s.attr}= takes one condition: ${s.attr}=\"{{ condition }}\"") }
+                // Takes back ` name?="`; the flag writes the name itself, or nothing.
+                let kept = std.text.rfind(w.literal, s.attr) ?? 0
+                let before: view str = w.literal[0..kept]
+                w.literal = std.text.trim_end(before)
+                let name: view str = s.attr[0..s.attr.len() - 1]
+                w.flush()
+                w.write_from("${now_out(w)}.flag(\"$name\", $value)")
+                s.place = .Tag
+                w.line = w.line + line_ends(value)
+                i = end + 3
+                continue
+            }
+            w.flush()
+            w.write_from("${now_out(w)}.$method($value)")
+            s.begun = true
+            w.line = w.line + line_ends(value)
+            i = end + 2
+            continue
+        }
+        step(mut s, bytes, i)
+        let start = i
+        i = i + 1
+        while i < bytes.len && bytes[i] >= 128 && bytes[i] < 192 { i = i + 1 }
+        w.literal.push(text[start..i])
+        if bytes[start] == 10 { w.line = w.line + 1 }
+    }
+    if w.open.len() > 0 {
+        w.line = w.open[w.open.len() - 1].line
+        fail problem("This is not closed with @end")
+    }
+}
+
+/// The first line of every file written from a template.
+priv const MADE: str = "// Made by `venra views` from "
+
+/// Turns the template `source` into Blood. `file` is named in messages and comments.
+pub fn compile_views(file: str, namespace_name: str, source: str) -> str fails { Problem } {
+    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [] }
+    try { compile_into(mut w, std.text.replace(source, "\r\n", "\n"))? } catch {
+        Problem { what } => fail problem("$file:${w.line}: $what"),
+    }
+    "$MADE$file. Change that file, not this one.\nnamespace $namespace_name\n${w.code}"
+}

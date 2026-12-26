@@ -1,0 +1,74 @@
+namespace cli
+
+priv const PROGRAM: str = ".blood/venra-dev"
+priv const PAUSE_NS: u64 = 300_000_000
+
+/// Changes whenever a file the application is built from or serves does.
+priv fn fingerprint() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: str = ""
+    let paths: Vec<str> = ["package.blood", ".env"]
+    for folder in ["src", "web"] {
+        if !std.sys.Fs.exists(folder)? { continue }
+        for entry in std.fs_ops.walk_dir(folder)? {
+            // The views' code follows from their templates, which are here already.
+            if !entry.is_dir && !entry.path.ends_with(made_path(ENDING)) { paths.push(entry.path.clone()) }
+        }
+    }
+    for path in paths {
+        // A file may vanish while an editor saves it.
+        let st = try { std.sys.Fs.stat(path)? } catch { _ => continue }
+        out.push("$path ${st.modified.ns} ${st.len}\n")
+    }
+    out
+}
+
+/// Updates the views and builds. Mistakes are shown, and the running program stays as it was.
+priv fn rebuild() -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    try { let _ = update_views(true)? } catch {
+        Problem { what } => {
+            std.sys.Stdio.eprintln(what)
+            return false
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("Cannot use \"$path\": $kind")
+            return false
+        }
+    }
+    succeeds("blood", ["build", "app.main", "-o", PROGRAM, "--dev"], "")?
+}
+
+priv fn start() -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    std.sys.spawn_io(std.sys.command(PROGRAM), std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: true,
+    })?
+}
+
+/// Lets the program finish what it is doing, and ends it after three seconds.
+priv fn stop(move child: std.sys.IoChild) needs { std.sys.Process } {
+    std.sys.Process.kill(child.pid().to_u64(), 15) ?? ()
+    let _ = child.wait_within(3_000_000_000) ?? .None
+    (move child).abort()
+}
+
+/// `venra dev`: builds, runs, and does both again after every change, until Ctrl+C.
+pub fn develop() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Clock, std.sys.Signals } fails { Problem, std.sys.IoError } {
+    let _ = package_name()?
+    let signals = std.sys.Signals.open([.Int, .Term])?
+    defer std.sys.Signals.close(move signals) ?? ()
+    let running: Vec<std.sys.IoChild> = Vec.new_linear<std.sys.IoChild>()
+    defer { for child in move running { stop(move child) } }
+    let seen: str = ""
+    loop {
+        let now = fingerprint()?
+        if now != seen {
+            seen = now
+            if rebuild()? {
+                try { stop(running.pop_linear()?) } catch { std.NotFound { .. } => () }
+                running.push_linear(start()?)
+            } else { say("Waiting for a change") }
+        }
+        if std.sys.Signals.wait(signals, .Some(PAUSE_NS))? is .Some(_) { break }
+        continue
+    }
+    0
+}
