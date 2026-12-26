@@ -11,7 +11,7 @@ git config core.hooksPath .githooks
 scripts/verify
 ```
 
-`scripts/verify` checks the code, runs the tests, then starts a new application with the `venra` command on your latest commit. The hook runs it before each push.
+`scripts/verify` checks the code, runs the tests, then makes and starts a new application with the `venra` command on your latest commit. The hook runs it before each push.
 
 `tests/parity.sh <folder>` compares the example application with [Nara](https://github.com/MasRama/nara), which must be installed and built in that folder (`npm ci && npm run build`). Build the example's frontend first. CI runs this on every pull request.
 
