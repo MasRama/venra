@@ -59,7 +59,7 @@ pub fn main() -> u8 {
         try {
             provide {
                 std.tasks.Tasks = std.tasks.PoolTasks,
-                sql.sqlite.Open(config.db_file, venra.database_options()),
+                sql.sqlite.Open(config.db_file, venra.database_options(config.workers)),
                 http.SseHub.Memory(http.SseHubConfig {}),
                 venra.Runtime.Live(config, vars),
                 venra.Feature.Base,
@@ -144,6 +144,8 @@ venra doctor
 venra views
 blood build app.main -o {{name}}
 ```
+
+With `--lto thin` signed-in pages answer some 10% more requests, for a slower build; it needs `ld.lld`.
 
 Copy the program, `web/` and a `.env.production` with `APP_URL` to the server. Run `./{{name}} setup` once with `VENRA_ADMIN_PASSWORD` set. To keep it running, save this as `/etc/systemd/system/{{name}}.service` and run `systemctl enable --now {{name}}`:
 

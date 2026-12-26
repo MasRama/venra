@@ -14,8 +14,8 @@ Usage: <program> [command]
 Settings come from the environment and .env, or .env.production beside the program.
 """
 
-/// Database options every application uses.
-pub fn database_options() -> sql.sqlite.OpenOptions { sql.sqlite.OpenOptions { busy_ms: 5000 } }
+/// Database options every application uses. `workers` tasks can read at the same time; writes wait for one another.
+pub fn database_options(workers: u64 = 4) -> sql.sqlite.OpenOptions { sql.sqlite.OpenOptions { busy_ms: 5000, readers: workers } }
 
 /// Collects what every feature declares and refuses an application with mistakes in it.
 priv fn assemble() -> App needs { Feature, Runtime } fails { Trouble } {

@@ -71,7 +71,7 @@ A route without an access rule does not compile. A rule that names an undeclared
 | `app.task` | Upkeep on an interval, run by `maintain` |
 | `app.job` | Work after the answer, put in line with `venra.enqueue` and done by `work` |
 
-`RouteOptions { sensitive, heavy, max_body }` adds the strict rate limit, a worker task or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
+`GET` routes run side by side on `WORKERS` tasks (4), each reading the database on its own; other routes run one at a time. `RouteOptions { sensitive, heavy, stream, max_body }` adds the strict rate limit, a worker task, a live stream or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
 
 Before a route runs, the framework has applied rate limits, CSRF, the session, the temporary password rule and the body limit.
 
@@ -142,16 +142,16 @@ Settings are in `app/.env.example`. The program also knows `migrate`, `backup`, 
 
 Venra began as a rewrite of [Nara](https://github.com/MasRama/nara), a TypeScript application kit. The API is the same: `tests/parity.sh` sends the same 170 requests to both, in development and in production, and CI fails when an answer differs.
 
-Version 0.1.0, measured on one 12-core laptop with 64 connections:
+Measured on one 12-core laptop with 64 connections (the time to start is from version 0.1.0):
 
 | | Nara on Node | Venra |
 | --- | ---: | ---: |
-| Home page | 7,040 req/s | 59,500 req/s |
-| Signed-in account | 2,911 req/s | 6,600 req/s |
-| 10 of 101 users | 2,492 req/s | 5,550 req/s |
-| Activity log | 2,913 req/s | 3,930 req/s |
-| Sign in | 76 req/s | 85 req/s |
-| Memory after load | 159 MB | 16.5 MB |
+| Home page | 7,040 req/s | 80,100 req/s |
+| Signed-in account | 2,911 req/s | 23,600 req/s |
+| 10 of 101 users | 2,492 req/s | 17,000 req/s |
+| Activity log | 2,913 req/s | 13,100 req/s |
+| Sign in | 76 req/s | 84 req/s |
+| Memory after load | 159 MB | 29.2 MB |
 | Start | 195 ms | 18 ms |
 
 `tests/bench.sh` repeats the measurement. Venra differs from Nara in these ways:

@@ -149,24 +149,36 @@ priv fn user_by_id(id: str) -> Option<StoredUser> needs { sql.Db } fails { sql.E
     sql"SELECT id, name, email, avatar, password FROM users WHERE id = $id".query_opt<StoredUser>()?
 }
 
+/// An account behind a session, once for each permission of each of its roles.
 @derive(sql.Row)
-priv struct SessionUser {
+priv struct SessionRow {
     id: str,
     name: str,
     email: str,
     avatar: Option<str>,
     must_change_password: i64,
     last_seen_at: Option<i64>,
+    role: Option<str>,
+    permission: Option<str>,
 }
 
-/// The account a session id belongs to, while the session is valid.
+/// The account a session id belongs to and what it may do, while the session is valid.
 pub fn find_actor(session: str) -> Option<Actor> needs { sql.Db, Runtime } fails { sql.Error } {
     if session.len() == 0 { return .None }
     let now = Runtime.now()
-    let found = sql"SELECT u.id, u.name, u.email, u.avatar, u.must_change_password, s.last_seen_at FROM sessions s INNER JOIN users u ON s.user_id = u.id WHERE s.id = $session AND s.expires_at > $now".query_opt<SessionUser>()?
-    let .Some(u) = found else { return .None }
+    // Every signed-in request asks this. Plain joins, because Blood's SQLite is slow at subqueries in a SELECT list.
+    let rows = sql"SELECT u.id, u.name, u.email, u.avatar, u.must_change_password, s.last_seen_at, r.slug AS role, p.slug AS permission FROM sessions s INNER JOIN users u ON u.id = s.user_id LEFT JOIN user_roles ur ON ur.user_id = u.id LEFT JOIN roles r ON r.id = ur.role_id LEFT JOIN role_permissions rp ON rp.role_id = r.id LEFT JOIN permissions p ON p.id = rp.permission_id WHERE s.id = $session AND s.expires_at > $now".query_as<SessionRow>()?
+    let .Some(u) = rows.get_cloned(0) else { return .None }
     let due = match u.last_seen_at { .Some(at) => now - at >= TOUCH_MS, .None => true }
     if due { let _ = sql"UPDATE sessions SET last_seen_at = $now WHERE id = $session".exec()? }
+    let admin = false
+    let permissions: Vec<str> = []
+    for row in rows {
+        if row.role is .Some(slug) && slug == ADMIN_ROLE { admin = true }
+        if row.permission is .Some(slug) && !permissions.contains(slug) { permissions.push(slug.clone()) }
+    }
+    // By resource and then by action: a dot sorts after a hyphen, but `role.view` belongs before `role-group.view`.
+    permissions.sort_by_key({ slug => std.text.replace(slug, ".", " ") })
     .Some(Actor {
         id: u.id.clone(),
         name: u.name.clone(),
@@ -174,6 +186,8 @@ pub fn find_actor(session: str) -> Option<Actor> needs { sql.Db, Runtime } fails
         avatar: u.avatar.clone(),
         must_change_password: u.must_change_password == 1,
         session: session.clone(),
+        admin,
+        permissions,
     })
 }
 

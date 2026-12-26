@@ -9,7 +9,7 @@ pub fn main() -> u8 {
         try {
             provide {
                 std.tasks.Tasks = std.tasks.PoolTasks,
-                sql.sqlite.Open(config.db_file, venra.database_options()),
+                sql.sqlite.Open(config.db_file, venra.database_options(config.workers)),
                 http.SseHub.Memory(http.SseHubConfig {}),
                 venra.Runtime.Live(config, vars),
                 venra.Feature.Base,

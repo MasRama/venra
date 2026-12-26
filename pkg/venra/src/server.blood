@@ -141,7 +141,7 @@ priv fn add_routes(mut b: http.RouterBuilder) needs { Runtime } fails { http.Rou
     let workers = Runtime.config().mode != .Test
     for i in 0..app.routes.len() {
         let route = app.routes[i]
-        let plan: http.BodyPlan = if route.heavy && workers { .Worker {} } else { .Buffer {} }
+        let plan: http.BodyPlan = if workers && route.on_worker() { .Worker {} } else { .Buffer {} }
         b.add_with_plan(route.method, route.path, i.to_u32(), plan)?
     }
 }
@@ -202,7 +202,8 @@ priv fn work(jobs: std.sync.Channel<Job>) needs { Feature, Runtime, sql.Db, Conn
     }
 }
 
-priv const MAX_JOBS: u64 = 64
+/// Every connection the server holds open (10,000) may have one request waiting for a worker.
+priv const MAX_JOBS: u64 = 10_000
 /// Declared lengths are judged by the framework's own checks, which answer in JSON.
 priv const ANY_LENGTH: u64 = 1_099_511_627_776
 
