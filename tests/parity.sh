@@ -14,7 +14,7 @@ stop() {
 }
 trap 'stop; rm -rf "${dir:?}"' EXIT
 
-(cd "$root" && blood build app.main -o "$dir/app")
+(cd "$root" && blood pkg fetch && blood build app.main -o "$dir/app")
 export RATE_LIMIT_MAX=5000 AUTH_RATE_LIMIT_MAX=60 LOG_LEVEL=error APP_URL=http://localhost:5611
 export NARA_ADMIN_EMAIL=admin@venra.local
 

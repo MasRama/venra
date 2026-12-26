@@ -53,6 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag_name }}
         run: |
+          "$HOME/.blood/bin/blood" pkg fetch
           "$HOME/.blood/bin/blood" build cli.main.main -o venra
           tar -czf venra-linux-x86_64.tar.gz venra LICENSE
           sha256sum venra-linux-x86_64.tar.gz > SHA256SUMS.txt
