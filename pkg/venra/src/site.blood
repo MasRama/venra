@@ -1,10 +1,10 @@
 namespace venra
 
 /// One file of the frontend, with its compressed form when that helps.
-priv struct WebFile { kind: str, bytes: Vec<u8>, gzip: Option<Vec<u8>> }
+priv struct WebFile { kind: str, bytes: Vec<u8>, gzip: Option<Vec<u8>>, tag: str }
 
 /// The built frontend, held in memory. `live` rereads files on every request during development.
-pub struct Site { priv dir: str, priv files: Map<str, WebFile>, priv live: bool, priv started: i64 }
+pub struct Site { priv dir: str, priv files: Map<str, WebFile>, priv live: bool, priv started: i64, priv script: WebFile }
 
 priv const KINDS: [(str, str); 21] = [
     ("html", "text/html; charset=utf-8"),
@@ -42,6 +42,12 @@ pub fn media_type(name: str) -> str {
 /// Smaller answers are sent as they are.
 priv const GZIP_FROM: u64 = 1024
 
+/// Names the content, so that a browser can ask whether its copy still holds. Weak, because the compressed form shares it.
+priv fn content_tag(bytes: [u8]) -> str {
+    let whole = std.enc.hex_32(std.crypto.sha256(bytes))
+    "W/\"${whole[0..24]}\""
+}
+
 priv fn web_file(name: str, move bytes: Vec<u8>) -> WebFile {
     let kind = media_type(name)
     let gzip: Option<Vec<u8>> = .None
@@ -49,12 +55,26 @@ priv fn web_file(name: str, move bytes: Vec<u8>) -> WebFile {
         let packed = std.compress.gzip.compress(bytes)
         if packed.len() < bytes.len() { gzip = .Some(packed) }
     }
-    WebFile { kind, bytes: move bytes, gzip }
+    let tag = content_tag(bytes)
+    WebFile { kind, bytes: move bytes, gzip, tag }
+}
+
+/// What browsers get as `/venra.js`.
+priv fn browser_script(development: bool) -> WebFile {
+    let text = if development { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT$RELOAD_SCRIPT" } else { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT" }
+    let bytes: [u8] = text
+    web_file("venra.js", bytes.to_vec())
 }
 
 /// Reads the frontend folder. An empty site means there is no frontend.
 pub fn Site.open(config: Config) -> Site needs { Runtime, std.sys.Fs } fails { std.sys.IoError } {
-    let site = Site { dir: config.web_dir.clone(), files: Map.new(), live: !config.production(), started: Runtime.now() }
+    let site = Site {
+        dir: config.web_dir.clone(),
+        files: Map.new(),
+        live: !config.production(),
+        started: Runtime.now(),
+        script: browser_script(config.mode == .Development),
+    }
     if site.live || !std.sys.Fs.exists(config.web_dir)? { return site }
     for entry in std.fs_ops.walk_dir(config.web_dir)? {
         if entry.is_dir { continue }
@@ -105,14 +125,25 @@ priv fn reserved(path: str) -> bool {
     false
 }
 
+/// Files in `/assets/` have a name of their own for every version. For the others the browser asks each time
+/// whether its copy still holds, so a new release shows at once.
 priv fn cache_rule(path: str) -> str {
-    if path == "/" || path == "/index.html" { return "no-cache" }
-    if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "public, max-age=3600" }
+    if path.starts_with("/assets/") { "public, max-age=31536000, immutable" } else { "no-cache" }
 }
 
-priv fn send_file(file: WebFile, cache: str, gzip: bool) -> Outgoing {
-    let out = Outgoing { status: 200, kind: file.kind.clone(), body: [], headers: [("Cache-Control", cache.clone())] }
-    if gzip && file.gzip is .Some(packed) {
+/// Whether the browser already holds what `tag` names.
+priv fn holds(r: Incoming, tag: str) -> bool {
+    for known in r.if_none_match.split(",") { if trimmed(known) == tag { return true } }
+    false
+}
+
+priv fn send_file(file: WebFile, cache: str, r: Incoming) -> Outgoing {
+    let out = Outgoing { status: 200, kind: file.kind.clone(), body: [], headers: [("Cache-Control", cache.clone()), ("ETag", file.tag.clone())] }
+    if holds(r, file.tag) {
+        out.status = 304
+        return out
+    }
+    if r.accepts_gzip && file.gzip is .Some(packed) {
         out.body = packed.clone()
         out.headers.push(("Content-Encoding", "gzip"))
         out.headers.push(("Vary", "Accept-Encoding"))
@@ -133,13 +164,13 @@ priv fn serve_page(site: Site, r: Incoming) -> Outgoing needs { Feature, Runtime
     if !safe_path(path) || reserved(path) { return missing_page }
     if path != "/" {
         let name: view str = path[1..]
-        if find_file(site, name.to_owned()) is .Some(file) { return send_file(file, cache_rule(path), r.accepts_gzip) }
+        if find_file(site, name.to_owned()) is .Some(file) { return send_file(file, cache_rule(path), r) }
         let last = std.text.rfind(path, "/") ?? 0
         let leaf: view str = path[last..]
         if leaf.contains(".") || path == "/assets" || path.starts_with("/assets/") || path == "/landing" || path.starts_with("/landing/") { return missing_page }
     }
     match find_file(site, "index.html") {
-        .Some(file) => send_file(file, "no-cache", r.accepts_gzip),
+        .Some(file) => send_file(file, "no-cache", r),
         .None => if pages { missing_page } else { plain(503, "The frontend is not available. Put its build in \"${site.dir}\".") },
     }
 }

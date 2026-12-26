@@ -27,6 +27,7 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
         forwarded: req.header("x-forwarded-for"),
         test_ip: req.header("x-test-ip"),
         user_agent: req.header("user-agent"),
+        if_none_match: header_of(req, "if-none-match"),
         content_type: header_of(req, "content-type"),
         accepts_gzip: header_of(req, "accept-encoding").contains("gzip"),
         ip: Connections.address(meta.conn_id.raw()),
@@ -108,21 +109,13 @@ priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> ht
     } else if r.path == "/ready" && !changes_state(r.method) {
         if database_ready() { outgoing_json(200, "{\"status\":\"ok\"}") } else { outgoing_json(503, "{\"status\":\"error\"}") }
     } else if r.path == "/venra.js" && !changes_state(r.method) {
-        browser_script()
+        send_file(site.script, "no-cache", r)
     } else if r.path == "/venra.started" && Runtime.config().mode == .Development {
         plain(200, "${site.started}")
     } else {
         serve_page(site, r)
     }
     .Reply(to_response(r, pass, mut out))
-}
-
-priv fn browser_script() -> Outgoing needs { Runtime } {
-    let development = Runtime.config().mode == .Development
-    let text = if development { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT$RELOAD_SCRIPT" } else { "${view.BROWSER_SCRIPT}$PAGE_SCRIPT" }
-    let bytes: [u8] = text
-    let cache = if development { "no-cache" } else { "public, max-age=3600" }
-    Outgoing { status: 200, kind: "text/javascript; charset=utf-8", body: bytes.to_vec(), headers: [("Cache-Control", cache)] }
 }
 
 priv fn large(req: http.Request) -> bool {

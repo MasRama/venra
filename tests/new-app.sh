@@ -39,7 +39,10 @@ for _ in $(seq 50); do
         [ "$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/api/notes")" = 401 ]
         [ "$(curl -s -o /dev/null -w '%{http_code} %{redirect_url}' "http://127.0.0.1:$port/notes")" = "303 http://127.0.0.1:$port/sign-in?next=%2Fnotes" ]
         grep -q '<title>Sign in - Shop</title>' <<< "$(curl -fs "http://127.0.0.1:$port/sign-in")"
-        curl -fs -o /dev/null "http://127.0.0.1:$port/venra.js"
+        for file in venra.js style.css; do
+            tag="$(curl -fs -o /dev/null -w '%header{etag}' "http://127.0.0.1:$port/$file")"
+            [ "$(curl -s -o /dev/null -w '%{http_code}' -H "If-None-Match: $tag" "http://127.0.0.1:$port/$file")" = 304 ]
+        done
         echo "ok: a new application works"
         exit 0
     fi

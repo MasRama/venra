@@ -140,7 +140,25 @@ venra views
 blood build app.main -o {{name}}
 ```
 
-Copy the program, `web/` and a `.env.production` with `APP_URL` to the server. Run `./{{name}} setup` once with `VENRA_ADMIN_PASSWORD` set, then `./{{name}}`.
+Copy the program, `web/` and a `.env.production` with `APP_URL` to the server. Run `./{{name}} setup` once with `VENRA_ADMIN_PASSWORD` set. To keep it running, save this as `/etc/systemd/system/{{name}}.service` and run `systemctl enable --now {{name}}`:
+
+```ini
+[Unit]
+Description={{title}}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{name}}
+WorkingDirectory=/srv/{{name}}
+ExecStart=/srv/{{name}}/{{name}}
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+```
+
+For a new version, replace the program and `web/`, then run `systemctl restart {{name}}`. It updates the database when it starts, and browsers fetch the files that changed. In production a backup is written to `database/backups` every day.
 "##
 
 priv const APP_ATTRIBUTES: str = r##"*.venra linguist-language=HTML

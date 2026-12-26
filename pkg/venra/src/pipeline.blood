@@ -16,6 +16,7 @@ pub struct Incoming {
     /// The `X-Test-Ip` header, read in test mode only.
     pub test_ip: Option<str> = .None,
     pub user_agent: Option<str> = .None,
+    pub if_none_match: str = "",
     pub content_type: str = "",
     pub accepts_gzip: bool = false,
     pub ip: u32 = 0,

@@ -1,0 +1,14 @@
+namespace venra
+
+test "a browser that holds a file is told so, and a changed file has another name" {
+    let bytes: [u8] = "body { color: teal }"
+    let file = web_file("style.css", bytes.to_vec())
+    let first = send_file(file, cache_rule("/style.css"), Incoming { method: .Get, path: "/style.css" })
+    assert first.status == 200 && first.body.len() == bytes.len && first.headers[0].1 == "no-cache"
+    let tag = first.headers[1].1.clone()
+    let again = send_file(file, "no-cache", Incoming { method: .Get, path: "/style.css", if_none_match: "\"other\", $tag" })
+    assert again.status == 304 && again.body.len() == 0
+    let other: [u8] = "body { color: navy }"
+    assert send_file(web_file("style.css", other.to_vec()), "no-cache", Incoming { method: .Get, path: "/style.css", if_none_match: tag }).status == 200
+    assert cache_rule("/assets/app-3f2a.js").contains("immutable")
+}
