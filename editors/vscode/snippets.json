@@ -1,0 +1,116 @@
+{
+  "View": {
+    "prefix": "@view",
+    "body": [
+      "@view ${1:page}(${2:me: venra.Viewer})",
+      "$0",
+      "@end"
+    ],
+    "description": "A view for this namespace"
+  },
+  "Shared view": {
+    "prefix": "@pub",
+    "body": [
+      "@pub view ${1:name}(${2:title: str})",
+      "$0",
+      "@end"
+    ],
+    "description": "A view that other namespaces may call"
+  },
+  "For": {
+    "prefix": "@for",
+    "body": [
+      "@for ${1:item} in ${2:items}",
+      "$0",
+      "@end"
+    ],
+    "description": "Repeats for each item"
+  },
+  "For or empty": {
+    "prefix": "@forempty",
+    "body": [
+      "@for ${1:item} in ${2:items}",
+      "$3",
+      "@empty",
+      "$0",
+      "@end"
+    ],
+    "description": "Repeats, with a part for no items"
+  },
+  "If": {
+    "prefix": "@if",
+    "body": [
+      "@if ${1:ready}",
+      "$0",
+      "@end"
+    ],
+    "description": "Shows when the condition holds"
+  },
+  "If else": {
+    "prefix": "@ifelse",
+    "body": [
+      "@if ${1:ready}",
+      "$2",
+      "@else",
+      "$0",
+      "@end"
+    ],
+    "description": "One part or the other"
+  },
+  "If some": {
+    "prefix": "@ifsome",
+    "body": [
+      "@if ${1:value} is .Some(${2:v})",
+      "$0",
+      "@end"
+    ],
+    "description": "Shows when an Option has a value"
+  },
+  "Match": {
+    "prefix": "@match",
+    "body": [
+      "@match ${1:state}",
+      "@case .${2:Open}",
+      "$0",
+      "@end"
+    ],
+    "description": "Shows the case that fits"
+  },
+  "Let": {
+    "prefix": "@let",
+    "body": [
+      "@let ${1:name} = ${0:value}"
+    ],
+    "description": "Names a value"
+  },
+  "Wrap": {
+    "prefix": "@wrap",
+    "body": [
+      "@wrap ${1:app.layout.shell}(${2})",
+      "$0",
+      "@end"
+    ],
+    "description": "Puts the HTML inside another view"
+  },
+  "Slot": {
+    "prefix": "@slot",
+    "body": [
+      "@slot ${1:actions}",
+      "$0",
+      "@end"
+    ],
+    "description": "Fills a slot of the wrapped view"
+  },
+  "Form": {
+    "prefix": "form",
+    "body": [
+      "<form action=\"/api/${1:notes}\" method=\"post\" data-then=\"/${2:notes}\">",
+      "  <label>${3:Title} <input name=\"${4:title}\" required></label>",
+      "  <p data-error=\"${4:title}\" role=\"alert\"></p>",
+      "  <button>${5:Save}</button>",
+      "  <p data-error role=\"alert\"></p>",
+      "</form>"
+    ],
+    "description": "A form that /venra.js sends"
+  }
+}

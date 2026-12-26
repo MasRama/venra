@@ -1,0 +1,98 @@
+{
+  "comments": {
+    "blockComment": [
+      "{{--",
+      "--}}"
+    ]
+  },
+  "wordPattern": "@?[A-Za-z_][\\w-]*|\\d+(?:\\.\\d+)?",
+  "brackets": [
+    [
+      "{{",
+      "}}"
+    ],
+    [
+      "{",
+      "}"
+    ],
+    [
+      "[",
+      "]"
+    ],
+    [
+      "(",
+      ")"
+    ]
+  ],
+  "autoClosingPairs": [
+    {
+      "open": "{{",
+      "close": " }}"
+    },
+    {
+      "open": "{",
+      "close": "}"
+    },
+    {
+      "open": "[",
+      "close": "]"
+    },
+    {
+      "open": "(",
+      "close": ")"
+    },
+    {
+      "open": "\"",
+      "close": "\""
+    },
+    {
+      "open": "<!--",
+      "close": "-->",
+      "notIn": [
+        "comment",
+        "string"
+      ]
+    }
+  ],
+  "surroundingPairs": [
+    [
+      "{",
+      "}"
+    ],
+    [
+      "[",
+      "]"
+    ],
+    [
+      "(",
+      ")"
+    ],
+    [
+      "\"",
+      "\""
+    ],
+    [
+      "'",
+      "'"
+    ],
+    [
+      "<",
+      ">"
+    ]
+  ],
+  "folding": {
+    "markers": {
+      "start": "^\\s*@(?:(?:pub )?view|for|if|match|wrap|slot)\\b",
+      "end": "^\\s*@end\\b"
+    }
+  },
+  "onEnterRules": [
+    {
+      "beforeText": "^\\s*<(?!(?:area|base|br|col|embed|hr|img|input|link|meta|source|track|wbr)\\b)([a-zA-Z][\\w-]*)[^/>]*>$",
+      "afterText": "^</[a-zA-Z][\\w-]*>",
+      "action": {
+        "indent": "indentOutdent"
+      }
+    }
+  ]
+}
