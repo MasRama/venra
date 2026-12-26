@@ -1,0 +1,23 @@
+namespace venra
+
+// Read back by a scanner: "Ab3/Ab3/Ab3/Ab" in the smallest size.
+priv const GRID: str = "#######.##.##.#######\n#.....#..####.#.....#\n#.###.#.#.##..#.###.#\n#.###.#....#..#.###.#\n#.###.#..#.##.#.###.#\n#.....#.##....#.....#\n#######.#.#.#.#######\n.........##.#........\n#.#...##..###..#..#.#\n#..#.#...#..###.#...#\n.######.....#..###..#\n..###...####.#.##..#.\n.##...#.#.#######..##\n........###....##....\n#######.##..#.###...#\n#.....#..#.###..#...#\n#.###.#..##..#.###...\n#.###.#...#.#...###..\n#.###.#.#..###..#..##\n#.....#..#.##..#.#...\n#######.#.###..####.#"
+
+test "a QR code is module for module what a scanner expects" {
+    let .Some(grid) = qr_grid("Ab3/Ab3/Ab3/Ab") else {
+        assert false
+        return
+    }
+    let rows: Vec<str> = []
+    for y in 0..grid.size {
+        let row: str = ""
+        for x in 0..grid.size { row.push(if grid.dark[y * grid.size + x] { "#" } else { "." }) }
+        rows.push(row)
+    }
+    assert std.text.join(rows, "\n") == GRID
+}
+
+test "text that is too long for a QR code gives none" {
+    assert qr(std.text.repeat("x", 412)) is .Some(_)
+    assert qr(std.text.repeat("x", 413)) is .None
+}
