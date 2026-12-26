@@ -90,7 +90,7 @@ Pages are written in `.venra` files, HTML with Blood in it:
 @end
 ```
 
-Views become Blood code, so a misspelled field stops the build with the line of the template. Values are escaped for the place they stand in; where they could become a script, they do not compile. A small built-in script sends forms and updates the `data-live` parts of open pages. [How views work](docs/views.md)
+Views become Blood code, so a misspelled field stops the build with the line of the template. Values are escaped for the place they stand in; where they could become a script, they do not compile. A small built-in script sends forms and updates the `data-live` parts of open pages. [How views work](docs/views.md). For colours and snippets in VS Code, install the [extension](editors/vscode).
 
 An application can also serve a JavaScript frontend: put its build in `web/`.
 

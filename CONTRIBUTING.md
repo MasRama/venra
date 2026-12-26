@@ -15,6 +15,8 @@ scripts/verify
 
 `tests/parity.sh <folder>` compares the example application with [Nara](https://github.com/MasRama/nara), which must be installed and built in that folder (`npm ci && npm run build`). CI runs this on every pull request.
 
+The VS Code extension is in `editors/vscode`. Test it there with `npm ci && npm test`.
+
 ## Pull requests
 
 - One pull request solves one whole problem, with its tests and documentation.

@@ -17,6 +17,8 @@ A view is a function that returns HTML. Views are written in `.venra` files: HTM
 @end
 ```
 
+The [VS Code extension](../editors/vscode) adds colours, folding and snippets for these files.
+
 A route answers with it:
 
 ```blood

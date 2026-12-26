@@ -12,7 +12,10 @@
         "app/package.blood",
         "cli/package.blood",
         "cli/src/create_app.blood",
-        "pkg/venra/package.blood"
+        "pkg/venra/package.blood",
+        { "type": "json", "path": "editors/vscode/package.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "editors/vscode/package-lock.json", "jsonpath": "$.version" },
+        { "type": "json", "path": "editors/vscode/package-lock.json", "jsonpath": "$.packages[''].version" }
       ]
     }
   }
