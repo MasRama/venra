@@ -106,6 +106,9 @@ pub fn Ctx.count(c: Ctx, name: str, fallback: i64, high: i64) -> i64 {
     if negative || n < 1 { 1 } else if n > high { high } else { n }
 }
 
+/// Minutes the visitor's clock runs ahead of UTC, as `/venra.js` last told it. Zero before the first visit.
+pub fn Ctx.zone(c: Ctx) -> i64 { std.num.clamp(std.text.parse_i64(c.cookie("zone") ?? "") ?? 0, -840, 840) }
+
 /// The request's JSON fields.
 pub fn Ctx.input(c: Ctx) -> Input { Input.from_json(c.body) }
 

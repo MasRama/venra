@@ -148,32 +148,39 @@ priv fn logout(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Trouble, 
     done_plain("Logout successful")
 }
 
+/// A browser that is signed in.
 @derive(sql.Row)
-priv struct SessionRow {
-    id: str,
-    handle: str,
-    user_agent: Option<str>,
-    ip_address: Option<str>,
-    created_at: i64,
-    last_seen_at: Option<i64>,
+pub struct Session {
+    /// The secret from the cookie. Never show it.
+    priv id: str,
+    /// Names the session in `/api/auth/sessions/{id}`.
+    pub handle: str,
+    pub user_agent: Option<str>,
+    pub ip_address: Option<str>,
+    pub created_at: i64,
+    pub last_seen_at: Option<i64>,
 }
 
-priv fn active_sessions(user: str) -> Vec<SessionRow> needs { Runtime, sql.Db } fails { sql.Error } {
+/// Whether `s` is the session `me` uses now.
+pub fn Session.is_current(s: Session, me: Actor) -> bool { s.id == me.session }
+
+/// The sessions of an account, last used first.
+pub fn sessions_of(user: str) -> Vec<Session> needs { Runtime, sql.Db } fails { sql.Error } {
     let now = Runtime.now()
-    sql"SELECT id, handle, user_agent, ip_address, created_at, last_seen_at FROM sessions WHERE user_id = $user AND expires_at > $now ORDER BY COALESCE(last_seen_at, created_at) DESC, created_at DESC".query_as<SessionRow>()?
+    sql"SELECT id, handle, user_agent, ip_address, created_at, last_seen_at FROM sessions WHERE user_id = $user AND expires_at > $now ORDER BY COALESCE(last_seen_at, created_at) DESC, created_at DESC".query_as<Session>()?
 }
 
 priv fn list_sessions(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, sql.Error } {
     let me = c.me()?
     let list = Json.list()
-    for s in active_sessions(me.id)? {
+    for s in sessions_of(me.id)? {
         let j = Json.object()
         j.text("id", s.handle)
         j.maybe_text("userAgent", s.user_agent)
         j.maybe_text("ipAddress", s.ip_address)
         j.int("createdAt", s.created_at)
         j.maybe_int("lastSeenAt", s.last_seen_at)
-        j.bool("current", s.id == me.session)
+        j.bool("current", s.is_current(me))
         list.item((move j).done())
     }
     done("OK", "{\"sessions\":${(move list).done()}}")
@@ -191,7 +198,7 @@ priv fn revoke_session(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { R
     let me = c.me()?
     let handle = c.param(0)
     let found: Option<str> = .None
-    for s in active_sessions(me.id)? { if s.handle == handle { found = .Some(s.id.clone()) } }
+    for s in sessions_of(me.id)? { if s.handle == handle { found = .Some(s.id.clone()) } }
     let .Some(id) = found else { fail missing("Session not found") }
     if id == me.session { fail refusal(409, "CURRENT_SESSION", "Use sign out to end the current session") }
     let _ = sql"DELETE FROM sessions WHERE id = $id".exec()?

@@ -126,7 +126,8 @@ priv fn send_file(file: WebFile, cache: str, gzip: bool) -> Outgoing {
 priv fn serve_page(site: Site, r: Incoming) -> Outgoing needs { Feature, Runtime, std.sys.Fs } {
     let pages = Runtime.app().has_pages()
     let missing_page = if pages { problem(404, "Page not found") } else { not_found() }
-    missing_page.headers.push(("Cache-Control", "no-store"))
+    // A page says so itself.
+    if !pages { missing_page.headers.push(("Cache-Control", "no-store")) }
     if changes_state(r.method) { return not_found() }
     let .Some(path) = decoded_path(r.path) else { return missing_page }
     if !safe_path(path) || reserved(path) { return missing_page }

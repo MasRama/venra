@@ -27,15 +27,27 @@ priv fn stored_role_json(role: RoleRow) -> str needs { sql.Db } fails { sql.Erro
     role_json(role, permissions, users)
 }
 
-priv fn list_roles() -> Answer needs { sql.Db } fails { sql.Error } {
+/// The permissions of every role, by role id.
+pub fn permissions_by_role() -> Map<str, Vec<str>> needs { sql.Db } fails { sql.Error } {
     let granted: Map<str, Vec<str>> = Map.new()
     for row in sql"SELECT rp.role_id, p.slug FROM permissions p INNER JOIN role_permissions rp ON p.id = rp.permission_id ORDER BY p.resource ASC, p.action ASC".query_as<RolePermission>()? {
         granted.push_entry(row.role_id.clone(), row.slug.clone())
     }
+    granted
+}
+
+/// How many accounts each role has, by role id. Roles without any are left out.
+pub fn members_by_role() -> Map<str, i64> needs { sql.Db } fails { sql.Error } {
     let counts: Map<str, i64> = Map.new()
     for row in sql"SELECT role_id, count(*) AS count FROM user_roles GROUP BY role_id".query_as<RoleCount>()? {
         counts.insert(row.role_id.clone(), row.count)
     }
+    counts
+}
+
+priv fn list_roles() -> Answer needs { sql.Db } fails { sql.Error } {
+    let granted = permissions_by_role()?
+    let counts = members_by_role()?
     let list = Json.list()
     for role in all_roles()? {
         let permissions = granted.get_cloned_str(role.id) ?? []
@@ -238,6 +250,13 @@ pub fn editing_json(room: str) -> str needs { Runtime } {
         out.raw(key, (move list).done())
     }
     (move out).done()
+}
+
+/// The names of others who have `key` open for editing, such as `Ayu, Budi`. Empty when nobody has.
+pub fn others_editing(room: str, key: str, me: str) -> str needs { Runtime } {
+    let names: Vec<str> = []
+    for e in Runtime.editors(room) { if e.key == key && e.id != me { names.push(e.name.clone()) } }
+    std.text.join(names, ", ")
 }
 
 /// Notes that `me` has `key` open for editing. `room` is the live topic that announces editors.
