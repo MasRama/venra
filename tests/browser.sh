@@ -11,7 +11,8 @@ finish() {
         kill "$server" 2>/dev/null || true
         wait "$server" 2>/dev/null || true
     fi
-    rm -rf "${dir:?}"
+    # Chrome may still be writing the last of its profile.
+    rm -rf "${dir:?}" || true
 }
 trap finish EXIT
 

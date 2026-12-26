@@ -132,16 +132,22 @@
   <p class="error" data-error="description" role="alert"></p>
 </div>
 {{-- Only administrators may hand out permissions, so others do not send any. --}}
+@state find = ""
 <fieldset class="field all" disabled?="{{ !may_grant }}">
   <legend>Permissions</legend>
   <p class="hint">{{ if may_grant { "Choose what members of this role can see and do." } else { "Only an administrator can change permissions." } }}</p>
+  @if may_grant
+  {{-- Belongs to no form, so that Enter does not save the role. --}}
+  <input type="search" class="input" form="" bind="{{ find }}" placeholder="Find a permission" aria-label="Find a permission" autocomplete="off">
+  @end
   <div class="groups">
     @for group in groups
     <fieldset class="group">
       <legend class="sr-only">{{ app.words.phrase(group.resource) }}</legend>
       <div class="group-head" aria-hidden="true"><span>{{ app.words.phrase(group.resource) }}</span><span class="count" data-ticked></span></div>
       @for p in group.permissions
-      <label class="grant">
+      @let about = "${group.resource} ${p.name} ${p.description ?? ""}"
+      <label class="grant" hidden?="{{ !venra.finds(about, find) }}">
         <input type="checkbox" name="permissions[]" value="{{ p.slug }}" checked?="{{ granted.contains(p.slug) }}">
         <span>{{ p.name }}<small>{{ p.description }}</small></span>
       </label>

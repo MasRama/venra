@@ -48,6 +48,7 @@ A directive stands alone on its line.
 | `@match state`, `@case .Open` | Shows the case that fits. The compiler refuses a match that forgets one |
 | `@let total = items.len` | Names a value |
 | `@wrap app.layout.shell("Title")` | Calls a view with the HTML up to `@end` as its last argument |
+| `@state open = false` | Directly above an element: something the browser keeps for it. See [States](#states) |
 | `@slot actions` | Inside `@wrap`: fills the slot `actions` of that view |
 | `@end` | Closes any of these. A `@case` ends at the next one |
 
@@ -98,6 +99,49 @@ A slot may stay empty. A name the layout does not have stops the build.
 Call another view as a value: `{{ row(note) }}`. An `Option` without a value shows nothing.
 
 To show your own type, implement `venra.Shown` for it.
+
+## States
+
+What only one visitor sees, such as an open menu, a chosen tab or a filter, is a state. `@state` stands directly above the element that holds it:
+
+```html
+@state open = false
+<div on:keydown.escape="{{ open = false }}" on:click.outside="{{ open = false }}">
+  <button type="button" aria-expanded="{{ open }}" on:click="{{ open = !open }}">Menu</button>
+  <ul hidden?="{{ !open }}">..</ul>
+</div>
+```
+
+Every `{{ }}` inside that element that names the state follows it, in text and in attributes. There is nothing to import and no script to write. The server fills in the first value, so the page is right before any script runs, and the same expression then runs in the browser. The compiler checks it like all other code: a misspelled state or a number where text belongs stops the build with the line of the template.
+
+```html
+@state find = ""
+<section>
+  <input type="search" bind="{{ find }}" aria-label="Find a city">
+  @for city in cities
+  <p hidden?="{{ !venra.finds(city.name, find) }}">{{ city.name }}</p>
+  @end
+</section>
+```
+
+| Write | Meaning |
+| --- | --- |
+| `@state open = false, count = 2` | A state is `true` or `false`, a whole number (`i64`) or text. It may start from any value of the server: `@state name: str = note.title` |
+| `on:click="{{ open = !open; count = count + 1 }}"` | Sets states when something happens: `click`, `dblclick`, `input`, `change`, `submit`, `reset`, `keydown`, `keyup`, `focusin`, `focusout`, `pointerdown`, `pointerup`, `pointerenter` or `pointerleave` |
+| `on:keydown.escape` | Only for that key: `enter`, `escape`, `space`, `tab`, `up`, `down`, `left`, `right`, `home`, `end` or `backspace` |
+| `on:click.outside` | A click anywhere but in this element |
+| `bind="{{ find }}"` | On an input, select or textarea: the field and the state follow each other |
+
+A value that follows a state can use:
+
+- `!`, `&&`, `||`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `+`, `-`, `*` and `if a { b } else { c }`;
+- text such as `"$count left"`, and `.contains`, `.starts_with`, `.ends_with`, `.trim` and `.len` on text;
+- `venra.when(open, "open")` and `venra.finds(text, wanted)`, which ignores case;
+- names and fields of the server, such as `city.name`. For anything else, name the value with `@let` above `@state`.
+
+`@if`, `@for` and the other directives run on the server and cannot follow a state. Use `hidden?=`. What is hidden is still in the page, so leave out with `@if` what a visitor may not see.
+
+A state survives updates of its [live part](#live-parts), and starts anew only when the server sends another first value. An element that repeats needs an `id` for that. A state ends with its page; what should outlast it belongs in the address or the database. Addresses, `style` and scripts never follow a state.
 
 ## Safety
 

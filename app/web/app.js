@@ -12,13 +12,6 @@ const press = {
     const dark = root.classList.toggle('dark');
     try { localStorage.setItem('venra-theme', dark ? 'dark' : 'light'); } catch { /* The theme still holds for this page. */ }
   },
-  show(button) {
-    const input = button.previousElementSibling;
-    const hidden = input.type === 'password';
-    input.type = hidden ? 'text' : 'password';
-    button.textContent = hidden ? 'Hide' : 'Show';
-    button.setAttribute('aria-pressed', hidden);
-  },
   async copy(button) {
     const done = await navigator.clipboard.writeText(recoveryCodes()).then(() => true, () => false);
     button.textContent = done ? 'Copied' : 'Copying failed';

@@ -29,9 +29,10 @@ app.topic(<b>"notes.changed"</b>,
 @view secret(name: str, label: str, autocomplete: str, matches: Option<str> = .None)
 <div class="field">
   <label for="{{ name }}">{{ label }}</label>
+  @state visible = false
   <div class="secret-field">
-    <input id="{{ name }}" name="{{ name }}" type="password" class="input" autocomplete="{{ autocomplete }}" required data-match?="{{ matches }}">
-    <button type="button" data-press="show" aria-pressed="false" aria-label="Show {{ label }}">Show</button>
+    <input id="{{ name }}" name="{{ name }}" type="{{ if visible { "text" } else { "password" } }}" class="input" autocomplete="{{ autocomplete }}" required data-match?="{{ matches }}">
+    <button type="button" on:click="{{ visible = !visible }}" aria-pressed="{{ visible }}" aria-label="Show {{ label }}">{{ if visible { "Hide" } else { "Show" } }}</button>
   </div>
   <p class="error" data-error="{{ name }}" role="alert"></p>
 </div>

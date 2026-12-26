@@ -24,128 +24,145 @@ priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = 
     venra_out.put(name) // src/pages.venra:31
     venra_out.raw("\">")
     venra_out.put(label) // src/pages.venra:31
-    venra_out.raw("</label>\n  <div class=\"secret-field\">\n    <input id=\"")
-    venra_out.put(name) // src/pages.venra:33
-    venra_out.raw("\" name=\"")
-    venra_out.put(name) // src/pages.venra:33
-    venra_out.raw("\" type=\"password\" class=\"input\" autocomplete=\"")
-    venra_out.put(autocomplete) // src/pages.venra:33
-    venra_out.raw("\" required")
-    venra_out.attribute("data-match", matches) // src/pages.venra:33
-    venra_out.raw(">\n    <button type=\"button\" data-press=\"show\" aria-pressed=\"false\" aria-label=\"Show ")
-    venra_out.put(label) // src/pages.venra:34
-    venra_out.raw("\">Show</button>\n  </div>\n  <p class=\"error\" data-error=\"")
-    venra_out.put(name) // src/pages.venra:36
+    venra_out.raw("</label>\n")
+    {
+        let visible = venra.held(false) // src/pages.venra:32
+        venra_out.raw("  <div class=\"secret-field\" data-v-state=\"{&quot;pages.secret.visible&quot;:")
+        venra_out.known(visible) // src/pages.venra:33
+        venra_out.raw("}\">\n    <input id=\"")
+        venra_out.put(name) // src/pages.venra:34
+        venra_out.raw("\" name=\"")
+        venra_out.put(name) // src/pages.venra:34
+        venra_out.raw("\" type=\"")
+        venra_out.put(if visible { "text" } else { "password" }) // src/pages.venra:34
+        venra_out.raw("\" class=\"input\" autocomplete=\"")
+        venra_out.put(autocomplete) // src/pages.venra:34
+        venra_out.raw("\" required")
+        venra_out.attribute("data-match", matches) // src/pages.venra:34
+        venra_out.raw(" data-v-show=\"{&quot;type&quot;:[&quot;text&quot;,[&quot;if&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],&quot;text&quot;,&quot;password&quot;]]}\">\n    <button type=\"button\"")
+        if venra.never() {
+            visible = venra.held(!visible) // src/pages.venra:35
+        }
+        venra_out.raw(" aria-pressed=\"")
+        venra_out.put(visible) // src/pages.venra:35
+        venra_out.raw("\" aria-label=\"Show ")
+        venra_out.put(label) // src/pages.venra:35
+        venra_out.raw("\" data-v-show=\"{&quot;aria-pressed&quot;:[&quot;text&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]}\" data-v-on=\"{&quot;click&quot;:[[&quot;pages.secret.visible&quot;,[&quot;!&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;]]]]}\"><v-text data-v-show=\"{&quot;&quot;:[&quot;if&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],&quot;Hide&quot;,&quot;Show&quot;]}\">")
+        venra_out.put(if visible { "Hide" } else { "Show" }) // src/pages.venra:35
+        venra_out.raw("</v-text></button>\n  </div>")
+    }
+    venra_out.raw("\n  <p class=\"error\" data-error=\"")
+    venra_out.put(name) // src/pages.venra:37
     venra_out.raw("\" role=\"alert\"></p>\n</div>\n")
     (move venra_out).html()
 }
 
-priv fn sign_in(next: str) -> venra.Html { // src/pages.venra:40
+priv fn sign_in(next: str) -> venra.Html { // src/pages.venra:41
     let venra_out = venra.Markup.new()
     let venra_out2 = venra.Markup.new()
     {
         venra_out2.raw("<form action=\"/api/auth/login\" method=\"post\" data-then=\"")
-        venra_out2.link(next) // src/pages.venra:42
+        venra_out2.link(next) // src/pages.venra:43
         venra_out2.raw("\" data-then-two-factor-required=\"/sign-in?step=code&amp;next=")
-        venra_out2.part(next) // src/pages.venra:42
+        venra_out2.part(next) // src/pages.venra:43
         venra_out2.raw("\">\n  <p class=\"alert\" data-notice role=\"status\"></p>\n  <div class=\"field\">\n    <label for=\"email\">Email</label>\n    <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" autocomplete=\"username\" placeholder=\"you@example.com\" required autofocus>\n    <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n  </div>\n  ")
-        venra_out2.put(secret("password", "Password", "current-password")) // src/pages.venra:49
+        venra_out2.put(secret("password", "Password", "current-password")) // src/pages.venra:50
         venra_out2.raw("\n  <p class=\"alert wrong\" data-error role=\"alert\"></p>\n  <button class=\"submit\">Sign in</button>\n</form>\n<p class=\"auth-other\">New to Venra? <a href=\"/register?next=")
-        venra_out2.part(next) // src/pages.venra:53
+        venra_out2.part(next) // src/pages.venra:54
         venra_out2.raw("\">Create an account</a></p>\n")
     }
-    venra_out.put(app.layout.auth("Sign in", "Welcome", "back.", "", (move venra_out2).html())) // src/pages.venra:41
+    venra_out.put(app.layout.auth("Sign in", "Welcome", "back.", "", (move venra_out2).html())) // src/pages.venra:42
     (move venra_out).html()
 }
 
-priv fn code(next: str) -> venra.Html { // src/pages.venra:57
+priv fn code(next: str) -> venra.Html { // src/pages.venra:58
     let venra_out = venra.Markup.new()
     let venra_out3 = venra.Markup.new()
     {
         venra_out3.raw("<form action=\"/api/auth/two-factor/challenge\" method=\"post\" data-then=\"")
-        venra_out3.link(next) // src/pages.venra:59
+        venra_out3.link(next) // src/pages.venra:60
         venra_out3.raw("\">\n  <div class=\"field\">\n    <label for=\"code\">Authentication code</label>\n    <input id=\"code\" name=\"code\" class=\"input code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"6\" placeholder=\"123456\" spellcheck=\"false\" required autofocus>\n    <p class=\"error\" data-error=\"code\" role=\"alert\"></p>\n  </div>\n  <p class=\"alert wrong\" data-error role=\"alert\"></p>\n  <button class=\"submit\">Verify and sign in</button>\n</form>\n<p><a class=\"auth-quiet\" href=\"/sign-in?step=recovery&amp;next=")
-        venra_out3.part(next) // src/pages.venra:68
-        venra_out3.raw("\">Use a recovery code</a></p>\n<p class=\"auth-other\">Not you? <a href=\"/sign-in?next=")
         venra_out3.part(next) // src/pages.venra:69
+        venra_out3.raw("\">Use a recovery code</a></p>\n<p class=\"auth-other\">Not you? <a href=\"/sign-in?next=")
+        venra_out3.part(next) // src/pages.venra:70
         venra_out3.raw("\">Sign in with a different account</a></p>\n")
     }
-    venra_out.put(app.layout.auth("Enter your code", "Confirm it's", "you.", "Open your authenticator app and enter the 6-digit code for this account.", (move venra_out3).html())) // src/pages.venra:58
+    venra_out.put(app.layout.auth("Enter your code", "Confirm it's", "you.", "Open your authenticator app and enter the 6-digit code for this account.", (move venra_out3).html())) // src/pages.venra:59
     (move venra_out).html()
 }
 
-priv fn recovery(next: str) -> venra.Html { // src/pages.venra:73
+priv fn recovery(next: str) -> venra.Html { // src/pages.venra:74
     let venra_out = venra.Markup.new()
     let venra_out4 = venra.Markup.new()
     {
         venra_out4.raw("<form action=\"/api/auth/two-factor/challenge\" method=\"post\" data-then=\"")
-        venra_out4.link(next) // src/pages.venra:75
+        venra_out4.link(next) // src/pages.venra:76
         venra_out4.raw("\">\n  <div class=\"field\">\n    <label for=\"recovery_code\">Recovery code</label>\n    <input id=\"recovery_code\" name=\"recovery_code\" class=\"input code\" autocomplete=\"off\" maxlength=\"32\" placeholder=\"xxxxx-xxxxx\" spellcheck=\"false\" required autofocus>\n    <p class=\"error\" data-error=\"recovery_code\" role=\"alert\"></p>\n  </div>\n  <p class=\"alert wrong\" data-error role=\"alert\"></p>\n  <button class=\"submit\">Verify and sign in</button>\n</form>\n<p><a class=\"auth-quiet\" href=\"/sign-in?step=code&amp;next=")
-        venra_out4.part(next) // src/pages.venra:84
-        venra_out4.raw("\">Use your authenticator app instead</a></p>\n<p class=\"auth-other\">Not you? <a href=\"/sign-in?next=")
         venra_out4.part(next) // src/pages.venra:85
+        venra_out4.raw("\">Use your authenticator app instead</a></p>\n<p class=\"auth-other\">Not you? <a href=\"/sign-in?next=")
+        venra_out4.part(next) // src/pages.venra:86
         venra_out4.raw("\">Sign in with a different account</a></p>\n")
     }
-    venra_out.put(app.layout.auth("Enter a recovery code", "Confirm it's", "you.", "Enter one of the recovery codes you saved when you turned on two-factor authentication.", (move venra_out4).html())) // src/pages.venra:74
+    venra_out.put(app.layout.auth("Enter a recovery code", "Confirm it's", "you.", "Enter one of the recovery codes you saved when you turned on two-factor authentication.", (move venra_out4).html())) // src/pages.venra:75
     (move venra_out).html()
 }
 
-priv fn register(next: str) -> venra.Html { // src/pages.venra:89
+priv fn register(next: str) -> venra.Html { // src/pages.venra:90
     let venra_out = venra.Markup.new()
     let venra_out5 = venra.Markup.new()
     {
         venra_out5.raw("<form action=\"/api/auth/register\" method=\"post\" data-then=\"")
-        venra_out5.link(next) // src/pages.venra:91
+        venra_out5.link(next) // src/pages.venra:92
         venra_out5.raw("\">\n  <div class=\"field\">\n    <label for=\"name\">Name</label>\n    <input id=\"name\" name=\"name\" class=\"input\" autocomplete=\"name\" placeholder=\"Your full name\" required autofocus>\n    <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n  </div>\n  <div class=\"field\">\n    <label for=\"email\">Email</label>\n    <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" autocomplete=\"username\" placeholder=\"you@example.com\" required>\n    <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n  </div>\n  ")
-        venra_out5.put(secret("password", "Password", "new-password")) // src/pages.venra:102
+        venra_out5.put(secret("password", "Password", "new-password")) // src/pages.venra:103
         venra_out5.raw("\n  ")
-        venra_out5.put(secret("password_again", "Confirm password", "new-password", .Some("password"))) // src/pages.venra:103
+        venra_out5.put(secret("password_again", "Confirm password", "new-password", .Some("password"))) // src/pages.venra:104
         venra_out5.raw("\n  <p class=\"alert wrong\" data-error role=\"alert\"></p>\n  <button class=\"submit\">Create account</button>\n</form>\n<p class=\"auth-other\">Already have an account? <a href=\"/sign-in?next=")
-        venra_out5.part(next) // src/pages.venra:107
+        venra_out5.part(next) // src/pages.venra:108
         venra_out5.raw("\">Sign in</a></p>\n")
     }
-    venra_out.put(app.layout.auth("Create an account", "Create your", "account.", "", (move venra_out5).html())) // src/pages.venra:90
+    venra_out.put(app.layout.auth("Create an account", "Create your", "account.", "", (move venra_out5).html())) // src/pages.venra:91
     (move venra_out).html()
 }
 
-priv fn new_password(next: str) -> venra.Html { // src/pages.venra:111
+priv fn new_password(next: str) -> venra.Html { // src/pages.venra:112
     let venra_out = venra.Markup.new()
     let venra_out6 = venra.Markup.new()
     {
         venra_out6.raw("<form action=\"/api/auth/change-password\" method=\"post\" data-then=\"")
-        venra_out6.link(next) // src/pages.venra:113
+        venra_out6.link(next) // src/pages.venra:114
         venra_out6.raw("\">\n  ")
-        venra_out6.put(secret("current_password", "Current password", "current-password")) // src/pages.venra:114
+        venra_out6.put(secret("current_password", "Current password", "current-password")) // src/pages.venra:115
         venra_out6.raw("\n  ")
-        venra_out6.put(secret("new_password", "New password", "new-password")) // src/pages.venra:115
+        venra_out6.put(secret("new_password", "New password", "new-password")) // src/pages.venra:116
         venra_out6.raw("\n  ")
-        venra_out6.put(secret("password_again", "Confirm new password", "new-password", .Some("new_password"))) // src/pages.venra:116
+        venra_out6.put(secret("password_again", "Confirm new password", "new-password", .Some("new_password"))) // src/pages.venra:117
         venra_out6.raw("\n  <p class=\"alert wrong\" data-error role=\"alert\"></p>\n  <button class=\"submit\">Update password</button>\n</form>\n<form class=\"after\" action=\"/api/auth/logout\" method=\"post\" data-then=\"/sign-in\"><button class=\"auth-quiet\">Sign out instead</button></form>\n")
     }
-    venra_out.put(app.layout.auth("Change your password", "Change your", "password.", "Your password is temporary. Choose your own before you continue.", (move venra_out6).html())) // src/pages.venra:112
+    venra_out.put(app.layout.auth("Change your password", "Change your", "password.", "Your password is temporary. Choose your own before you continue.", (move venra_out6).html())) // src/pages.venra:113
     (move venra_out).html()
 }
 
-priv fn dashboard(me: venra.Viewer) -> venra.Html { // src/pages.venra:124
+priv fn dashboard(me: venra.Viewer) -> venra.Html { // src/pages.venra:125
     let venra_out = venra.Markup.new()
     let venra_out8 = venra.Markup.new()
     let venra_out7 = venra.Markup.new()
     {
         {
             venra_out8.raw("Hi, <em>")
-            venra_out8.put(me.name.split(" ")[0]) // src/pages.venra:127
+            venra_out8.put(me.name.split(" ")[0]) // src/pages.venra:128
             venra_out8.raw(".</em>\n")
         }
         venra_out7.raw("<div class=\"dash\">\n  <section class=\"account\" aria-labelledby=\"account-name\">\n    <div class=\"window-bar\"><span>account / session</span><span class=\"live\">active</span></div>\n    <div class=\"identity\">\n      <div class=\"portrait\">")
-        venra_out7.put(app.layout.face(me.name, me.avatar)) // src/pages.venra:133
+        venra_out7.put(app.layout.face(me.name, me.avatar)) // src/pages.venra:134
         venra_out7.raw("</div>\n      <div>\n        <h2 id=\"account-name\">")
-        venra_out7.put(me.name) // src/pages.venra:135
+        venra_out7.put(me.name) // src/pages.venra:136
         venra_out7.raw("</h2>\n        <p>")
-        venra_out7.put(me.email) // src/pages.venra:136
+        venra_out7.put(me.email) // src/pages.venra:137
         venra_out7.raw("</p>\n      </div>\n    </div>\n    <dl class=\"facts\">\n      <div><dt>Session</dt><dd class=\"live\">Signed in</dd></div>\n      <div><dt>Role</dt><dd>")
-        venra_out7.put(if me.admin { "Administrator" } else { "Member" }) // src/pages.venra:141
+        venra_out7.put(if me.admin { "Administrator" } else { "Member" }) // src/pages.venra:142
         venra_out7.raw("</dd></div>\n    </dl>\n  </section>\n  <section class=\"shortcuts\" aria-labelledby=\"shortcuts-title\">\n    <h2 id=\"shortcuts-title\">Account</h2>\n    <a href=\"/profile\">\n      <span aria-hidden=\"true\">Aa</span>\n      <span><strong>Edit profile</strong><small>Update your name, email, and avatar.</small></span>\n    </a>\n    <a href=\"/profile#security\">\n      <span aria-hidden=\"true\">•••</span>\n      <span><strong>Change password</strong><small>Rotate your credentials and keep the account secure.</small></span>\n    </a>\n  </section>\n</div>\n")
     }
-    venra_out.put(app.layout.shell("Dashboard", "/dashboard", "Manage your account details and security from here.", me, (move venra_out7).html(), heading: (move venra_out8).html())) // src/pages.venra:125
+    venra_out.put(app.layout.shell("Dashboard", "/dashboard", "Manage your account details and security from here.", me, (move venra_out7).html(), heading: (move venra_out8).html())) // src/pages.venra:126
     (move venra_out).html()
 }
