@@ -8,9 +8,16 @@ test "values are escaped, finished HTML is not" {
     let nothing: Option<str> = .None
     m.put(nothing)
     m.put(Option<str>.Some("<"))
-    m.flag("checked", true)
-    m.flag("disabled", false)
-    assert (move m).html().text() == "&lt;b title=&quot;a&quot;&gt;R&amp;D&#39;s&lt;/b&gt;<hr>7&lt; checked"
+    m.attribute("checked", true)
+    m.attribute("disabled", false)
+    m.attribute("title", when(true, "\""))
+    m.attribute("lang", when(false, "id"))
+    m.link_if("href", when(true, "javascript:alert(1)"))
+    assert (move m).html().text() == "&lt;b title=&quot;a&quot;&gt;R&amp;D&#39;s&lt;/b&gt;<hr>7&lt; checked title=\"&quot;\" href=\"#\""
+}
+
+test "a moment names its time for people and for programs" {
+    assert moment(1_798_269_005_250).text() == "<time datetime=\"2026-12-26T07:10:05Z\" data-local>26 Dec 2026, 07:10 UTC</time>"
 }
 
 test "an address cannot run a script" {

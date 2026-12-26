@@ -217,5 +217,6 @@ main > form { display: grid; gap: 1.25rem; margin-bottom: 1.5rem; }
 .add [data-error] { grid-column: 1 / -1; }
 .list { margin: 0; padding: 0; list-style: none; }
 .list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .75rem; border-bottom: 1px solid var(--line); }
+.list small { margin-left: auto; color: var(--muted); }
 .steps { display: flex; gap: 1.5rem; margin-top: 1.5rem; }
 "##

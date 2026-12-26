@@ -6,13 +6,20 @@ priv enum Block {
     /// `start` is where the loop's line begins in the code; `empty` is set once `@empty` was seen.
     Loop { start: u64, id: u64, empty: bool },
     If { last: bool },
-    Wrap { call: str, out: u64, line: u64 },
+    Match,
+    Case,
+    /// `start` is where the call's lines begin in the code; `slots` holds each filled slot and its output.
+    Wrap { call: str, start: u64, out: u64, slots: Vec<(str, u64)>, line: u64 },
+    Slot { name: str, out: u64 },
 }
 
-priv struct Open { block: Block, line: u64 }
+/// `tags` is how many tags were open where the block began. It must leave as many open.
+priv struct Open { block: Block, line: u64, tags: u64 = 0 }
+
+priv struct Tag { name: str, line: u64 }
 
 /// The code written so far, and the HTML not yet written to it.
-priv struct Writer { file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, line: u64 = 1 }
+priv struct Writer { file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, tags: Vec<Tag>, line: u64 = 1 }
 
 priv fn out_name(id: u64) -> str { if id == 0 { "venra_out" } else { "venra_out$id" } }
 
@@ -48,10 +55,82 @@ priv fn Writer.flush(mut w: Writer) {
     w.write_line(line)
 }
 
+priv fn Writer.begin(mut w: Writer, block: Block, line: u64) { w.open.push(Open { block: block.clone(), line, tags: w.tags.len() }) }
+
+/// How many tags were open where the innermost block began.
+priv fn floor(w: Writer) -> u64 { if w.open.len() == 0 { 0 } else { w.open[w.open.len() - 1].tags } }
+
+priv fn in_match(w: Writer) -> bool { w.open.len() > 0 && w.open[w.open.len() - 1].block is .Match }
+
 priv fn Writer.close(mut w: Writer) -> Open fails { Problem } {
+    w.settle_tags()?
+    if in_match(w) {
+        if std.text.trim(w.literal).len() > 0 { fail problem("Only @case can stand directly inside @match") }
+        w.literal = ""
+    }
     w.flush()
     w.open.pop() ?? { fail problem("@end closes nothing") }
 }
+
+/// Tags HTML lets a page leave open.
+priv const MAY_STAY_OPEN: [str; 20] = [
+    "html", "head", "body", "p", "li", "dt", "dd", "rt", "rp", "option", "optgroup",
+    "caption", "colgroup", "thead", "tbody", "tfoot", "tr", "td", "th", "source",
+]
+/// Tags without content, which are never closed.
+priv const EMPTY_TAGS: [str; 14] = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"]
+
+priv fn one_of(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// Ends the innermost open tag that needs no closing tag; returns whether there was one.
+priv fn Writer.drop_tag(mut w: Writer) -> bool {
+    if w.tags.len() <= floor(w) || !one_of(MAY_STAY_OPEN, w.tags[w.tags.len() - 1].name) { return false }
+    w.tags.truncate(w.tags.len() - 1)
+    true
+}
+
+/// Refuses a block that leaves a tag open.
+priv fn Writer.settle_tags(mut w: Writer) fails { Problem } {
+    while w.drop_tag() { }
+    if w.tags.len() > floor(w) {
+        let tag = w.tags[w.tags.len() - 1].clone()
+        w.line = tag.line
+        fail problem("<${tag.name}> is not closed before the end of its block")
+    }
+}
+
+/// Keeps count of the tag `s` has just read. `slash` tells that it ends in `/>`.
+priv fn Writer.count_tag(mut w: Writer, s: Scan, slash: bool) fails { Problem } {
+    if s.closing {
+        if one_of(EMPTY_TAGS, s.tag) { fail problem("<${s.tag}> has no closing tag") }
+        while w.tags.len() > floor(w) && w.tags[w.tags.len() - 1].name != s.tag && w.drop_tag() { }
+        if w.tags.len() <= floor(w) { fail problem("</${s.tag}> closes nothing in this block") }
+        let open = w.tags[w.tags.len() - 1].clone()
+        if open.name != s.tag { fail problem("</${s.tag}> stands where </${open.name}> is needed, for line ${open.line}") }
+        w.tags.truncate(w.tags.len() - 1)
+        return
+    }
+    if one_of(EMPTY_TAGS, s.tag) { return }
+    if slash {
+        let drawing = s.tag == "svg" || s.tag == "math"
+        for tag in w.tags { if tag.name == "svg" || tag.name == "math" { drawing = true } }
+        if drawing { return }
+        fail problem("<${s.tag}/> does not close itself in HTML. Write <${s.tag}></${s.tag}>.")
+    }
+    w.tags.push(Tag { name: s.tag.clone(), line: w.line })
+}
+
+priv fn is_name(text: str) -> bool {
+    let bytes: [u8] = text
+    for i in 0..bytes.len { if !(bytes[i] == 95 || (bytes[i] >= 97 && bytes[i] <= 122) || (i > 0 && bytes[i] >= 48 && bytes[i] <= 57)) { return false } }
+    bytes.len > 0
+}
+
+/// The name of the struct that holds the slots of the view `name`: `ShellSlots`.
+priv fn slots_name(name: str) -> str { "${pascal(std.text.replace(name, "_", "-"))}Slots" }
 
 /// The rest of `line` when it starts with the directive `word`.
 priv fn after(line: str, word: str) -> Option<str> {
@@ -67,22 +146,51 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
     if shared is .Some(_) || after(line, "@view") is .Some(_) {
         if inside { fail problem("A view cannot start inside another one. Is an @end missing?") }
         let rest = shared.clone() ?? after(line, "@view") ?? ""
+        let access = if shared is .Some(_) { "pub" } else { "priv" }
+        let slots: Vec<str> = []
+        let n = std.text.rfind(rest, ") with ") ?? 0
+        if n > 0 {
+            slots = [std.text.trim(name) for name in part(rest, n + 7, rest.len()).split(",")]
+            rest = part(rest, 0, n + 1)
+        }
         if !rest.ends_with(")") || !rest.contains("(") { fail problem("Write it as: @view name(value: str)") }
         w.code.push("\n")
-        w.write_from("${if shared is .Some(_) { "pub" } else { "priv" }} fn $rest -> venra.Html {")
-        w.open.push(Open { block: .View, line: w.line })
+        if slots.len() > 0 {
+            for name in slots { if !is_name(name) { fail problem("Write it as: @view name(value: str) with first_slot, second_slot") } }
+            let name = rest.split("(")[0].clone()
+            let fields = [("$access $slot: venra.Html = venra.no_html()") for slot in slots]
+            w.write_from("$access struct ${slots_name(name)} { ${std.text.join(fields, ", ")} }")
+            let head = part(rest, 0, rest.len() - 1)
+            rest = "$head${if head.ends_with("(") { "" } else { ", " }}slots: ${slots_name(name)} = ${slots_name(name)} {})"
+        }
+        w.write_from("$access fn $rest -> venra.Html {")
+        w.begin(.View, w.line)
         w.outs = [0]
         w.write_line("let venra_out = venra.Markup.new()")
         return
     }
     if !inside { fail problem("Only @view and @pub view can stand outside a view") }
-    if after(line, "@for") is .Some(rest) {
-        needs_text(rest, "@for item in items")?
+    if in_match(w) && line != "@end" && after(line, "@case") is .None { fail problem("Only @case can stand directly inside @match") }
+    if after(line, "@for") is .Some(given) {
+        needs_text(given, "@for item in items")?
+        // `@for i, item in items` counts along from 0.
+        let rest = given.clone()
+        let index: Option<str> = .None
+        let comma = std.text.find(given, ",") ?? 0
+        if comma > 0 && is_name(part(given, 0, comma)) {
+            index = .Some(part(given, 0, comma))
+            rest = std.text.trim(given[comma + 1..])
+        }
         w.flush()
+        w.count = w.count + 1
+        if index is .Some(_) { w.write_line("let venra_next${w.count}: u64 = 0") }
         let start = w.code.len()
         w.write_from("for $rest {")
-        w.count = w.count + 1
-        w.open.push(Open { block: .Loop { start, id: w.count, empty: false }, line: w.line })
+        w.begin(.Loop { start, id: w.count, empty: false }, w.line)
+        if index is .Some(name) {
+            w.write_line("let $name = venra_next${w.count}")
+            w.write_line("venra_next${w.count} = $name + 1")
+        }
     } else if line == "@empty" {
         let top = w.close()?
         match top.block {
@@ -91,7 +199,7 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
                 let body: view str = w.code[start..]
                 let gap = std.text.repeat("    ", w.open.len())
                 w.code = "${head}${gap}let venra_none$id = true\n${body}${gap}    venra_none$id = false\n${gap}}\n${gap}if venra_none$id {\n"
-                w.open.push(Open { block: .Loop { start, id, empty: true }, line: top.line })
+                w.begin(.Loop { start, id, empty: true }, top.line)
             }
             _ => fail problem("@empty belongs directly inside @for"),
         }
@@ -99,7 +207,7 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
         needs_text(rest, "@if ready")?
         w.flush()
         w.write_from("if $rest {")
-        w.open.push(Open { block: .If { last: false }, line: w.line })
+        w.begin(.If { last: false }, w.line)
     } else if line == "@else" || after(line, "@elseif") is .Some(_) {
         let top = w.close()?
         if !(top.block is .If { last } && !last) { fail problem("$line belongs directly inside @if") }
@@ -109,7 +217,23 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
             needs_text(rest, "@elseif ready")?
             w.write_from("} else if $rest {")
         }
-        w.open.push(Open { block: .If { last }, line: top.line })
+        w.begin(.If { last }, top.line)
+    } else if after(line, "@match") is .Some(rest) {
+        needs_text(rest, "@match state")?
+        w.flush()
+        w.write_from("match $rest {")
+        w.begin(.Match, w.line)
+    } else if after(line, "@case") is .Some(rest) {
+        needs_text(rest, "@case .Open")?
+        if w.open[w.open.len() - 1].block is .Case {
+            let _ = w.close()?
+            w.write_line("}")
+        }
+        if !in_match(w) { fail problem("@case belongs directly inside @match") }
+        if std.text.trim(w.literal).len() > 0 { fail problem("Only @case can stand directly inside @match") }
+        w.literal = ""
+        w.write_from("$rest => {")
+        w.begin(.Case, w.line)
     } else if after(line, "@let") is .Some(rest) {
         needs_text(rest, "@let total = items.len")?
         w.flush()
@@ -119,23 +243,50 @@ priv fn directive(mut w: Writer, line: str) fails { Problem } {
         w.flush()
         w.count = w.count + 1
         let id = w.count
+        let start = w.code.len()
         w.write_line("let ${out_name(id)} = venra.Markup.new()")
         w.write_line("{")
-        w.open.push(Open { block: .Wrap { call: rest, out: id, line: w.line }, line: w.line })
+        w.begin(.Wrap { call: rest, start, out: id, slots: [], line: w.line }, w.line)
+        w.outs.push(id)
+    } else if after(line, "@slot") is .Some(name) {
+        if !is_name(name) { fail problem("Write it as: @slot actions") }
+        let top = w.close()?
+        let .Wrap { call, start, out, slots, line: from } = top.block else { fail problem("@slot belongs directly inside @wrap") }
+        for slot in slots { if slot.0 == name { fail problem("@slot $name stands here twice") } }
+        w.count = w.count + 1
+        let id = w.count
+        // Declared before the call, where the end of @wrap can still reach it.
+        let head = part(w.code, 0, start)
+        let body = part(w.code, start, w.code.len())
+        w.code = "$head${std.text.repeat("    ", w.open.len())}let ${out_name(id)} = venra.Markup.new()\n$body"
+        let filled = slots.clone()
+        filled.push((name.clone(), id))
+        w.begin(.Wrap { call, start, out, slots: filled, line: from }, top.line)
+        w.write_line("{")
+        w.begin(.Slot { name, out: id }, w.line)
         w.outs.push(id)
     } else if line == "@end" {
+        if w.open[w.open.len() - 1].block is .Case {
+            let _ = w.close()?
+            w.write_line("}")
+        }
         let top = w.close()?
         match top.block {
             .View => {
                 w.code.push("    (move venra_out).html()\n}\n")
                 w.outs = []
             }
-            .Wrap { call, out, line } => {
+            .Slot { .. } => {
+                let _ = w.outs.pop() ?? 0
+                w.write_line("}")
+            }
+            .Wrap { call, out, slots, line, .. } => {
                 let _ = w.outs.pop() ?? 0
                 w.write_line("}")
                 let head: view str = call[0..call.len() - 1]
                 let gap = if head.ends_with("(") { "" } else { ", " }
-                w.write_line("${now_out(w)}.put($head$gap(move ${out_name(out)}).html())) // ${w.file}:$line")
+                let filled = std.text.join([", ${slot.0}: (move ${out_name(slot.1)}).html()" for slot in slots], "")
+                w.write_line("${now_out(w)}.put($head$gap(move ${out_name(out)}).html()$filled)) // ${w.file}:$line")
             }
             _ => w.write_line("}"),
         }
@@ -206,16 +357,18 @@ priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
             let value = std.text.trim(text[i + 2..end])
             if value.len() == 0 { fail problem("{{ }} is empty") }
             if s.place == .Text && i > 0 && bytes[i - 1] == 60 { fail problem("{{ }} cannot name a tag. For the sign itself write &lt;.") }
-            let method = method_at(s)?
-            if s.attr.ends_with("?") && s.place == .Value {
-                if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail problem("${s.attr}= takes one condition: ${s.attr}=\"{{ condition }}\"") }
-                // Takes back ` name?="`; the flag writes the name itself, or nothing.
+            if in_match(w) { fail problem("Only @case can stand directly inside @match") }
+            let optional = s.place == .Value && s.attr.ends_with("?")
+            let name = if optional { part(s.attr, 0, s.attr.len() - 1) } else { s.attr.clone() }
+            let method = method_at(s, name)?
+            if optional {
+                if s.begun || end + 2 >= bytes.len || bytes[end + 2] != s.quote { fail problem("${s.attr}= takes one value: ${s.attr}=\"{{ value }}\"") }
+                // Takes back ` name?="`; the method writes the name itself, or nothing.
                 let kept = std.text.rfind(w.literal, s.attr) ?? 0
                 let before: view str = w.literal[0..kept]
                 w.literal = std.text.trim_end(before)
-                let name: view str = s.attr[0..s.attr.len() - 1]
                 w.flush()
-                w.write_from("${now_out(w)}.flag(\"$name\", $value)")
+                w.write_from("${now_out(w)}.${if method == "link" { "link_if" } else { "attribute" }}(\"$name\", $value)")
                 s.place = .Tag
                 w.line = w.line + line_ends(value)
                 i = end + 3
@@ -228,7 +381,11 @@ priv fn compile_into(mut w: Writer, source: str) fails { Problem } {
             i = end + 2
             continue
         }
+        let before = s.place
         step(mut s, bytes, i)
+        if bytes[i] == 62 && before != s.place && (s.place == .Text || s.place == .Raw) && before != .Comment {
+            w.count_tag(s, before != .Bare && bytes[i - 1] == 47)?
+        }
         let start = i
         i = i + 1
         while i < bytes.len && bytes[i] >= 128 && bytes[i] < 192 { i = i + 1 }
@@ -246,7 +403,7 @@ priv const MADE: str = "// Made by `venra views` from "
 
 /// Turns the template `source` into Blood. `file` is named in messages and comments.
 pub fn compile_views(file: str, namespace_name: str, source: str) -> str fails { Problem } {
-    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [] }
+    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [], tags: [] }
     try { compile_into(mut w, std.text.replace(source, "\r\n", "\n"))? } catch {
         Problem { what } => fail problem("$file:${w.line}: $what"),
     }

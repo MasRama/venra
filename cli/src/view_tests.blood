@@ -38,11 +38,11 @@ priv fn list(notes: [Note]) -> venra.Html { // src/notes.venra:1
 
 test "a value is shown the way its place in the HTML needs" {
     assert body("<a href=\"{{ x }}\">{{ x }}</a>")?.contains(".link(x)")
-    assert body("<a href=\"/n/{{ x }}?q={{ x }}\">")?.split(".part(x)").len() == 3
-    assert body("<form data-then-done=\"{{ x }}\">")?.contains(".link(x)")
-    assert body("<a class/href=\"{{ x }}\">")?.contains(".link(x)")
+    assert body("<a href=\"/n/{{ x }}?q={{ x }}\"></a>")?.split(".part(x)").len() == 3
+    assert body("<form data-then-done=\"{{ x }}\"></form>")?.contains(".link(x)")
+    assert body("<a class/href=\"{{ x }}\"></a>")?.contains(".link(x)")
     assert body("<p title='{{ x }}'>")?.contains(".put(x)")
-    assert body("<input\n  disabled?=\"{{ x == \"}}\" }}\" name=\"a\">")?.contains(".raw(\"<input\")\n    venra_out.flag(\"disabled\", x == \"}}\") // src/t.venra:3\n    venra_out.raw(\" name=")
+    assert body("<input\n  disabled?=\"{{ x == \"}}\" }}\" name=\"a\">")?.contains(".raw(\"<input\")\n    venra_out.attribute(\"disabled\", x == \"}}\") // src/t.venra:3\n    venra_out.raw(\" name=")
 }
 
 test "a value cannot stand where it could become code" {
@@ -62,7 +62,57 @@ test "conditions, notes, names and wrapping" {
     ] { assert code.contains(part) }
 }
 
+test "slots, cases, counting and attributes that may be left out" {
+    let framed = compile_views("src/t.venra", "app.t", "@pub view shell(title: str, body: venra.Html) with actions, side_note\n{{ slots.actions }}{{ body }}\n@end\n")?
+    assert framed.contains("pub struct ShellSlots { pub actions: venra.Html = venra.no_html(), pub side_note: venra.Html = venra.no_html() }")
+    assert framed.contains("pub fn shell(title: str, body: venra.Html, slots: ShellSlots = ShellSlots {}) -> venra.Html {")
+    assert body("@wrap shell(\"T\")\n@slot actions\n<b>a</b>\n@end\nrest\n@end")?.trim() == """
+let venra_out2 = venra.Markup.new()
+    let venra_out1 = venra.Markup.new()
+    {
+        {
+            venra_out2.raw("<b>a</b>\\n")
+        }
+        venra_out1.raw("rest\\n")
+    }
+    venra_out.put(shell("T", (move venra_out1).html(), actions: (move venra_out2).html())) // src/t.venra:2
+    (move venra_out).html()
+}
+"""
+    assert body("@match x\n  @case .Open\n  A\n  @case .Paid { at }\n  {{ at }}\n@end\nB")?.trim() == """
+match x { // src/t.venra:2
+        .Open => { // src/t.venra:3
+            venra_out.raw("  A\\n")
+        }
+        .Paid { at } => { // src/t.venra:5
+            venra_out.raw("  ")
+            venra_out.put(at) // src/t.venra:6
+            venra_out.raw("\\n")
+        }
+    }
+    venra_out.raw("B\\n")
+    (move venra_out).html()
+}
+"""
+    assert body("@for i, x in xs\n{{ i }}\n@empty\nnone\n@end")?.contains("let venra_next1: u64 = 0\n")
+    assert body("<a href?=\"{{ x }}\" title?=\"{{ y }}\"></a>")?.contains(".link_if(\"href\", x)")
+    assert refused_with("<a onclick?=\"{{ x }}\"></a>").contains("cannot stand in onclick")
+    assert refused_with("<a style?=\"{{ x }}\"></a>").contains("cannot stand in style")
+    assert refused_with("@match x\nA\n@case .B\n@end").contains("Only @case")
+    assert refused_with("@match x\n{{ a }}\n@end").contains("Only @case")
+    assert refused_with("@slot a\n@end").contains("directly inside @wrap")
+    assert refused_with("@case .A").contains("directly inside @match")
+}
+
+test "tags close where they opened" {
+    assert body("<!doctype html>\n<ul><li>One<li>Two</ul><br><hr/><svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg><p>End")?.contains("Two")
+}
+
 test "mistakes name their line" {
+    assert refused_with("<p>\n<div>\n<b>x</div>").contains("t.venra:4: </div> stands where </b> is needed, for line 4")
+    assert refused_with("<ul>\n@if x\n</ul>\n@end").contains("t.venra:4: </ul> closes nothing in this block")
+    assert refused_with("@if x\n<div>\n@end\n</div>").contains("t.venra:3: <div> is not closed")
+    assert refused_with("<div/>").contains("does not close itself")
     assert refused_with("a\n@foreach b").starts_with("src/t.venra:3: Unknown directive @foreach")
     assert refused_with("@if x\nb").contains("src/t.venra:1: This is not closed")
     assert refused_with("@else").contains("directly inside @if")

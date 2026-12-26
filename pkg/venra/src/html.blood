@@ -6,6 +6,12 @@ pub struct Html { priv text: str }
 /// The HTML as text.
 pub fn Html.text(h: Html) -> str { h.text.clone() }
 
+/// HTML without anything in it. A slot nobody fills holds it.
+pub fn no_html() -> Html { Html { text: "" } }
+
+/// Whether there is nothing to show.
+pub fn Html.is_empty(h: Html) -> bool { h.text.len() == 0 }
+
 /// Marks `text` as HTML that is safe to send as it is. Never pass anything a visitor wrote.
 pub fn trusted_html(text: str) -> Html { Html { text: text.clone() } }
 
@@ -47,6 +53,19 @@ impl<T: Shown> Shown for Option<T> {
     fn show_in(x: Option<T>, mut out: str) { if x is .Some(v) { Shown.show_in(v, mut out) } }
 }
 
+/// `text` when `condition` holds: `class="row {{ venra.when(done, "done") }}"`.
+pub fn when(condition: bool, text: str) -> Option<str> { if condition { .Some(text.clone()) } else { .None } }
+
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// A moment in milliseconds since 1970 as a `<time>`. `/venra.js` shows it in the visitor's own time zone and language.
+pub fn moment(ms: i64) -> Html {
+    let at = std.time.format_rfc3339(std.time.Timestamp { ns: ms / 1000 * 1_000_000_000 })
+    let digits: [u8] = at
+    let month = std.num.clamp((digits[5].to_u64() * 10 + digits[6].to_u64()).to_i64() - 529, 0, 11).to_u64()
+    Html { text: "<time datetime=\"$at\" data-local>${at[8..10]} ${MONTHS[month]} ${at[0..4]}, ${at[11..16]} UTC</time>" }
+}
+
 /// Collects a page piece by piece. The code `venra views` writes uses it; views themselves do not.
 pub struct Markup { priv out: str }
 
@@ -75,8 +94,34 @@ pub fn Markup.part<T: std.Show>(mut m: Markup, x: T) {
     }
 }
 
-/// Adds an attribute without a value, such as `disabled`, when `on`.
-pub fn Markup.flag(mut m: Markup, name: str, on: bool) { if on { m.out.push(" $name") } }
+/// What `name?="{{ }}"` can hold: a condition for an attribute without a value, such as `disabled`,
+/// or an `Option` for one that is left out when there is no value.
+pub trait Attribute { fn attribute_in(x: Self, name: str, mut out: str) }
+
+impl Attribute for bool {
+    fn attribute_in(x: bool, name: str, mut out: str) { if x { out.push(" $name") } }
+}
+impl<T: Shown> Attribute for Option<T> {
+    fn attribute_in(x: Option<T>, name: str, mut out: str) {
+        if x is .Some(v) {
+            out.push(" $name=\"")
+            Shown.show_in(v, mut out)
+            out.push("\"")
+        }
+    }
+}
+
+/// Adds an attribute that may be left out.
+pub fn Markup.attribute<T: Attribute>(mut m: Markup, name: str, x: T) { Attribute.attribute_in(x, name, mut m.out) }
+
+/// Adds an attribute that holds an address, when there is one.
+pub fn Markup.link_if(mut m: Markup, name: str, url: Option<str>) {
+    if url is .Some(u) {
+        m.raw(" $name=\"")
+        m.link(u)
+        m.raw("\"")
+    }
+}
 
 /// The finished HTML.
 pub fn Markup.html(move m: Markup) -> Html {

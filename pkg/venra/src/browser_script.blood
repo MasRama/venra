@@ -81,6 +81,14 @@ document.addEventListener('submit', async (event) => {
   }
 });
 
+/** Shows the moments a page holds in the visitor's own time zone and language. */
+function localise(root) {
+  for (const time of root.querySelectorAll('time[data-local]')) {
+    time.textContent = new Date(time.dateTime).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+}
+localise(document);
+
 const parts = () => [...document.querySelectorAll('[data-live][id]')];
 /** Someone is typing in this part, so replacing it would lose their text. */
 const busy = (part) => part.contains(document.activeElement) && document.activeElement.matches('input, textarea, select, [contenteditable]');
@@ -94,6 +102,7 @@ async function refresh() {
   if (res.redirected) return location.assign(res.url);
   if (!res.ok || turn !== asked) return;
   const next = new DOMParser().parseFromString(await res.text(), 'text/html');
+  localise(next);
   for (const part of parts()) {
     const fresh = next.getElementById(part.id);
     if (!fresh) continue;

@@ -41,13 +41,44 @@ A directive stands alone on its line.
 | --- | --- |
 | `@view name(value: str)` | A view for this namespace |
 | `@pub view name(value: str)` | A view that other namespaces may call |
-| `@for item in items` | Repeats. `@empty` starts the part shown when there are no items |
+| `@for item in items` | Repeats. `@for i, item in items` also counts from 0. `@empty` starts the part shown when there are no items |
 | `@if ready`, `@elseif other`, `@else` | Any Blood condition, including `@if name is .Some(n)` |
+| `@match state`, `@case .Open` | Shows the case that fits. The compiler refuses a match that forgets one |
 | `@let total = items.len` | Names a value |
 | `@wrap app.layout.shell("Title")` | Calls a view with the HTML up to `@end` as its last argument |
-| `@end` | Closes any of these |
+| `@slot actions` | Inside `@wrap`: fills the slot `actions` of that view |
+| `@end` | Closes any of these. A `@case` ends at the next one |
 
 A line of text that starts with `@` begins with `&#64;` instead.
+
+Every tag must close in the block that opened it. `venra views` refuses a `<div>` that stays open, an `</a>` too many and `<div/>`, and names the line. Tags such as `<li>` and `<p>`, which HTML closes itself, may stay open.
+
+## Slots
+
+A layout receives the HTML inside `@wrap` as its last argument. For more places, name them after `with`:
+
+```html
+@pub view shell(title: str, body: venra.Html) with actions
+<header>
+  <h1>{{ title }}</h1>
+  @if !slots.actions.is_empty()
+  <div class="actions">{{ slots.actions }}</div>
+  @end
+</header>
+<main>{{ body }}</main>
+@end
+```
+
+```html
+@wrap app.layout.shell("Notes")
+@slot actions
+<a href="/notes/new">New note</a>
+@end
+<p>Everything outside a slot is the body.</p>
+@end
+```
+
+A slot may stay empty. A name the layout does not have stops the build.
 
 ## Values
 
@@ -55,6 +86,9 @@ A line of text that starts with `@` begins with `&#64;` instead.
 | --- | --- |
 | `{{ note.title }}` | Any Blood expression: text, a number, an `Option` or another view |
 | `disabled?="{{ locked }}"` | The attribute is there only when the condition holds |
+| `title?="{{ note.hint }}"` | For an `Option`: the attribute is left out when there is no value |
+| `{{ venra.when(done, "done") }}` | The text when the condition holds, otherwise nothing. Fits in `class` and in `name?=` |
+| `{{ venra.moment(note.created_at) }}` | Milliseconds as a `<time>`, shown in the visitor's time zone and language |
 | `{{-- note --}}` | A note that visitors do not see |
 
 Call another view as a value: `{{ row(note) }}`. An `Option` without a value shows nothing.
