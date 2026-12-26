@@ -1,0 +1,9 @@
+.blood/
+.run/
+node_modules/
+.env
+.env.production
+/app/database/
+/app/storage/
+/app/web/
+/venra
