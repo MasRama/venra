@@ -7,4 +7,6 @@ export PATH
 blood pkg fetch
 blood check
 blood test
+blood build cli.main.main -o .run/venra
+(cd app && ../.run/venra views --check)
 tests/new-app.sh

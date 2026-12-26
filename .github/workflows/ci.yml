@@ -44,16 +44,9 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: |
-            .original/package-lock.json
-            app/frontend/package-lock.json
+          cache-dependency-path: .original/package-lock.json
       - name: Build the original
         working-directory: .original
-        run: |
-          npm ci
-          npm run build
-      - name: Build the example's frontend
-        working-directory: app/frontend
         run: |
           npm ci
           npm run build

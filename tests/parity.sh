@@ -1,7 +1,6 @@
 #!/bin/bash
 # Runs the original Nara and the example application side by side and compares their answers.
 # Usage: tests/parity.sh <folder of the original Nara, installed and built>
-# Build the example's frontend first: npm --prefix app/frontend run build
 set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 original="$(cd "$1" && pwd)"

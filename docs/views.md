@@ -89,6 +89,8 @@ A slot may stay empty. A name the layout does not have stops the build.
 | `title?="{{ note.hint }}"` | For an `Option`: the attribute is left out when there is no value |
 | `{{ venra.when(done, "done") }}` | The text when the condition holds, otherwise nothing. Fits in `class` and in `name?=` |
 | `{{ venra.moment(note.created_at) }}` | Milliseconds as a `<time>`, shown in the visitor's time zone and language |
+| `{{ venra.day(ms) }}`, `{{ venra.clock(ms) }}`, `{{ venra.ago(ms) }}` | The same with the day only, the time only, or how long ago it was |
+| `{{ venra.qr(text) }}` | A QR code as SVG, for up to 412 bytes. `venra.qr_image(text)` gives an address for `<img src>` |
 | `{{-- note --}}` | A note that visitors do not see |
 
 Call another view as a value: `{{ row(note) }}`. An `Option` without a value shows nothing.
@@ -113,7 +115,9 @@ A route outside `/api/` is a page. When the rule of a page refuses a visitor:
 - someone who is not signed in, or still has a temporary password, goes to `/sign-in?next=<page>` and returns afterwards;
 - everyone else sees the page from `problem(status, message)` in `src/pages.blood`.
 
-`venra.page_with(404, html)` answers with another status, and `c.go_to("/notes")` sends the browser to another page. `c.viewer()` returns the account with its permissions for `@if me.may("notes.manage")`. Hiding a button protects nothing: the route it calls needs its own rule.
+`venra.page_with(404, html)` answers with another status, and `c.go_to("/notes")` sends the browser to another page. `c.viewer()` returns the account with its permissions for `@if me.may("notes.manage")`. `c.zone()` is how many minutes the visitor's clock is ahead of UTC, for grouping by day.
+
+Hiding a button protects nothing: the route it calls needs its own rule.
 
 ## Forms
 
@@ -136,8 +140,22 @@ The layout loads `/venra.js`, a small script that is part of the framework. It s
 | `data-then-<name>="/other"` | Goes there instead when the answer's `<name>` is `true` |
 | `data-error="title"` | Shows what is wrong with that field |
 | `data-error` | Shows everything else that is wrong |
+| `data-notice` | Shows the message of a successful answer. Outside a form it serves the whole page, also after `data-then` |
+| `data-match="password"` on an input | Must equal the field `password`. It is not sent |
+| `data-autosubmit` on an input | Sends the form as soon as the value changes |
+| `data-reveal="codes"` | Hides the form afterwards and shows the element with the id `codes`, filled with the answer |
+| `data-editing="/api/notes/7/editing"` | Tells that address with `PUT` that someone has the form open, and with `DELETE` when they leave. See `venra.start_editing` |
 | `data-number` on an input | Sends a number. `type="number"` does so already |
 | `name="tags[]"` | Sends a list |
+
+In a part that `data-reveal` names, `data-value="secret"` shows `secret` from the answer, and `data-each="codes"` repeats its first child for each item of the list `codes`:
+
+```html
+<div id="codes" hidden>
+  <img data-value="qr" alt="QR code">
+  <ol data-each="recoveryCodes"><li></li></ol>
+</div>
+```
 
 A checkbox without a `value` sends `true` or `false`. A form with `enctype="multipart/form-data"` sends files.
 
@@ -148,3 +166,25 @@ A checkbox without a `value` sends `true` or `false`. A form with `enctype="mult
 ```
 
 When the application calls `venra.publish("notes.changed")`, every open page fetches itself again and replaces this part. It needs an `id` and one or more topics, separated by spaces. A part in which someone is typing waits until they leave the field.
+
+Only the page someone looks at is connected. A page in another tab, or one opened again with the back button, catches up when it is shown.
+
+A form with an `id` and `data-live` is merged instead of replaced, so nobody loses what they typed:
+
+```html
+<form id="note" action="/api/notes/{{ note.id }}" method="post" data-method="put" data-live="notes.changed">
+  <input type="hidden" name="revision" value="{{ note.revision }}" data-number>
+  <label>Title <input name="title" value="{{ note.title }}"></label>
+  <p data-error="title" role="alert"></p>
+  <button>Save</button>
+  <p data-error role="alert"></p>
+</form>
+```
+
+- Fields the visitor has not touched follow what others save.
+- Where both changed a field, the form shows the other value in `[data-conflict]` and asks which to keep. It cannot be sent until they choose.
+- An answer with the code `STALE_REVISION`, from `venra.stale`, does the same for a form that was sent too late.
+
+The script adds a few words to a page. `<html data-say-keep-mine="Punyaku saja">` replaces one; the names are `broken`, `offline`, `match`, `theirs`, `empty`, `use-theirs`, `keep-mine`, `choose`, `merged`, `followed`, `gone` and `ended`.
+
+After each update the script sends the event `venra:update` on `document`, for scripts of your own that follow the page.

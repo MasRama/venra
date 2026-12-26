@@ -92,7 +92,7 @@ Pages are written in `.venra` files, HTML with Blood in it:
 
 Views become Blood code, so a misspelled field stops the build with the line of the template. Values are escaped for the place they stand in; where they could become a script, they do not compile. A small built-in script sends forms and updates the `data-live` parts of open pages. [How views work](docs/views.md)
 
-An application can also use a JavaScript frontend in `web/`, as the example does.
+An application can also serve a JavaScript frontend: put its build in `web/`.
 
 ## Tests
 
@@ -107,11 +107,9 @@ assert venra.visitor().get("/api/notes")?.status == 401
 
 ## The example application
 
-`app` has Users, Activity, avatars and a Vue frontend. Node is needed only to build that frontend:
+`app` has accounts, roles, an activity log, avatars, two-factor sign-in and session management, with every page written in `.venra`. Two people can edit the same account: changes merge, and where both changed a field, the second one chooses.
 
 ```sh
-npm --prefix app/frontend ci
-npm --prefix app/frontend run build
 cd app
 blood run app.main -- setup
 blood run app.main
@@ -121,9 +119,9 @@ Settings are in `app/.env.example`. The program also knows `migrate`, `backup`, 
 
 ## Venra and Nara
 
-Venra began as a rewrite of [Nara](https://github.com/MasRama/nara), a TypeScript application kit. The API is the same: `tests/parity.sh` sends over 170 requests to both, in development and in production, and CI fails when an answer differs.
+Venra began as a rewrite of [Nara](https://github.com/MasRama/nara), a TypeScript application kit. The API is the same: `tests/parity.sh` sends the same 170 requests to both, in development and in production, and CI fails when an answer differs.
 
-Measured on one 12-core laptop with 64 connections:
+Version 0.1.0, measured on one 12-core laptop with 64 connections:
 
 | | Nara on Node | Venra |
 | --- | ---: | ---: |
