@@ -64,6 +64,8 @@ pub struct Ctx {
     pub cookies: str,
     /// The host the visitor asked for, in lowercase and with its port if it named one.
     pub host: str,
+    /// The header `Authorization`; `c.bearer()` reads the key in it.
+    pub authorization: str = "",
     pub ip: str,
     pub user_agent: Option<str>,
     pub request_id: str,
@@ -128,6 +130,14 @@ pub fn Ctx.input(c: Ctx) -> Input { if is_plain_form(c.content_type) { Input.fro
 /// Sets a response header, in place of the framework's own and those of `app.header`. An empty value
 /// leaves the header out. Each `Set-Cookie` is kept.
 pub fn Ctx.header(mut c: Ctx, name: str, value: str) { c.headers.push((name.clone(), value.clone())) }
+
+/// The key of a request with `Authorization: Bearer <key>`.
+pub fn Ctx.bearer(c: Ctx) -> Option<str> {
+    if !std.text.ascii_lower_str(c.authorization).starts_with("bearer ") { return .None }
+    let rest: view str = c.authorization[7..]
+    let key = trimmed(rest)
+    if key.len() > 0 { .Some(key) } else { .None }
+}
 
 /// The request cookie called `name`.
 pub fn Ctx.cookie(c: Ctx, name: str) -> Option<str> {

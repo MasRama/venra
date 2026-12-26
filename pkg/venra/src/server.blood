@@ -27,6 +27,7 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
         cookies: header_of(req, "cookie"),
         host: std.text.ascii_lower_str(header_of(req, "host")),
         csrf,
+        authorization: header_of(req, "authorization"),
         request_id: header_of(req, "x-request-id"),
         forwarded: req.header("x-forwarded-for"),
         test_ip: req.header("x-test-ip"),

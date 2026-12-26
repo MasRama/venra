@@ -12,6 +12,7 @@ pub struct Incoming {
     pub host: str = "",
     /// The `X-CSRF-Token` header, or the field `csrf_token` of a plain form.
     pub csrf: str = "",
+    pub authorization: str = "",
     pub request_id: str = "",
     pub forwarded: Option<str> = .None,
     /// The `X-Test-Ip` header, read in test mode only.
@@ -256,6 +257,7 @@ priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
         content_type: r.content_type.clone(),
         cookies: r.cookies.clone(),
         host: r.host.clone(),
+        authorization: r.authorization.clone(),
         ip: pass.ip.clone(),
         user_agent: r.user_agent.clone(),
         request_id: pass.request_id.clone(),
