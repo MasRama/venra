@@ -1,0 +1,49 @@
+namespace cli
+
+priv const ENDING: str = ".venra"
+
+/// The name of the package in the current folder.
+priv fn package_name() -> str needs { std.sys.Fs } fails { Problem } {
+    let text = std.sys.Fs.read_text("package.blood") ?? { fail problem("There is no package.blood here. Run this in the folder of a Venra application.") }
+    let parts = text.split("name: \"")
+    if parts.len() < 2 { fail problem("package.blood does not name the package.") }
+    parts[1].split("\"")[0].clone()
+}
+
+/// The Blood file written from the template at `path`.
+priv fn made_path(path: str) -> str { "$path.blood" }
+
+/// Brings the code of every template in `src` up to date. Returns the files that differed; with
+/// `write` false they are only listed.
+pub fn update_views(write: bool) -> Vec<str> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let changed: Vec<str> = []
+    let package = package_name()?
+    let paths = [entry.path.clone() for entry in std.fs_ops.walk_dir("src")? if !entry.is_dir]
+    paths.sort()
+    for path in paths {
+        if path.ends_with(ENDING) {
+            let inner = std.text.replace(std.text.strip_suffix(path, ENDING) ?? "", "/", ".")
+            let source = std.sys.Fs.read_text(path) ?? { fail problem("Cannot read $path.") }
+            let code = compile_views(path, "$package.${inner[4..]}", source)?
+            let made = made_path(path)
+            if (std.sys.Fs.read_text(made) ?? "") == code { continue }
+            changed.push(made.clone())
+            if write { std.sys.Fs.write_atomic(made, code)? }
+        } else if path.ends_with(made_path(ENDING)) {
+            let source = std.text.strip_suffix(path, ".blood") ?? ""
+            if paths.contains(source) || !(std.sys.Fs.read_text(path) ?? "").starts_with(MADE) { continue }
+            changed.push(path.clone())
+            if write { std.sys.Fs.remove(path)? }
+        }
+    }
+    changed
+}
+
+/// `venra views`: writes the code of the templates. With `--check` it only reports what is out of date.
+pub fn views(check: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let changed = update_views(!check)?
+    if check && changed.len() > 0 { fail problem("Out of date: ${std.text.join(changed, ", ")}. Run venra views.") }
+    for path in changed { say("Updated $path") }
+    if changed.len() == 0 { say("The views are up to date") }
+    0
+}

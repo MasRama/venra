@@ -16,6 +16,7 @@ pub enum Payload {
     /// JSON, already encoded.
     Json { text: str },
     Plain { text: str },
+    Page { html: Html },
     File { kind: str, bytes: Vec<u8> },
     /// Starts a live update stream.
     Stream,
@@ -154,6 +155,9 @@ pub service Feature {
     fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error };
     /// Hears every reported activity.
     fn observe(activity: Activity) fails { sql.Error, Trouble };
+    /// The page for a refused or missing page. The feature that draws the application's pages
+    /// answers it; the others leave it alone.
+    fn problem(status: u16, message: str) -> Option<Html>;
     /// Runs a declared task. Returns facts for the log as a JSON object, or nothing when idle.
     fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error };
 }
@@ -165,6 +169,7 @@ pub layer Feature.Base: Feature {
         fail trouble("No feature handled ${c.feature}/${c.route}")
     }
     fn observe(_activity: Activity) fails { sql.Error, Trouble } {}
+    fn problem(_status: u16, _message: str) -> Option<Html> { .None }
     fn maintain(feature: str, task: str) -> Option<str> fails { Trouble, sql.Error } {
         fail trouble("No feature runs the task $feature/$task")
     }

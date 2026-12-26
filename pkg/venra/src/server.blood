@@ -70,7 +70,7 @@ priv fn open_stream(meta: http.RequestMeta, r: Incoming, pass: Pass, out: Outgoi
     .Sse { head, config: http.SseConfig { max_queue_bytes: STREAM_QUEUE, heartbeat_ms: 25_000, write_timeout_ms: 30_000 } }
 }
 
-/// Takes an API request from its checks to its answer.
+/// Takes a request to a declared route from its checks to its answer.
 priv fn serve_api(meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Feature, Runtime, sql.Db, Connections } {
     let r = incoming(meta, req)
     let pass = match Connections.take(meta.conn_id.raw()) {
@@ -97,7 +97,7 @@ priv fn database_ready() -> bool needs { Runtime, sql.Db } {
     }
 }
 
-priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Runtime, sql.Db, Connections, std.sys.Fs } {
+priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> http.Outcome needs { Feature, Runtime, sql.Db, Connections, std.sys.Fs } {
     let r = incoming(meta, req)
     let pass = match Connections.take(meta.conn_id.raw()) {
         .Some(early) => early,
@@ -107,10 +107,22 @@ priv fn serve_other(site: Site, meta: http.RequestMeta, req: http.Request) -> ht
         outgoing_json(200, "{\"status\":\"ok\"}")
     } else if r.path == "/ready" && !changes_state(r.method) {
         if database_ready() { outgoing_json(200, "{\"status\":\"ok\"}") } else { outgoing_json(503, "{\"status\":\"error\"}") }
+    } else if r.path == "/venra.js" && !changes_state(r.method) {
+        browser_script()
+    } else if r.path == "/venra.started" && Runtime.config().mode == .Development {
+        plain(200, "${site.started}")
     } else {
         serve_page(site, r)
     }
     .Reply(to_response(r, pass, mut out))
+}
+
+priv fn browser_script() -> Outgoing needs { Runtime } {
+    let development = Runtime.config().mode == .Development
+    let text = if development { "$BROWSER_SCRIPT$RELOAD_SCRIPT" } else { BROWSER_SCRIPT }
+    let bytes: [u8] = text
+    let cache = if development { "no-cache" } else { "public, max-age=3600" }
+    Outgoing { status: 200, kind: "text/javascript; charset=utf-8", body: bytes.to_vec(), headers: [("Cache-Control", cache)] }
 }
 
 priv fn large(req: http.Request) -> bool {
@@ -119,11 +131,11 @@ priv fn large(req: http.Request) -> bool {
 }
 
 /// Runs the checks before a large body is read, so a refused upload costs nothing.
-priv fn check_early(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict needs { Runtime, sql.Db, Connections } {
+priv fn check_early(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict needs { Feature, Runtime, sql.Db, Connections } {
     let r = incoming(meta, req)
     let pass = pass_for(r, req.head().content_length)
     if pass.refused is .Some(no) {
-        let out = if no.status == 500 { broken(r, pass, no.message) } else { refused(no) }
+        let out = if no.status == 500 { broken(r, pass, no.message) } else { turned_down(r, no) }
         return .Reply(to_response(r, pass, mut out))
     }
     Connections.keep(meta.conn_id.raw(), pass)
@@ -153,7 +165,7 @@ pub layer Web(settings: Config): http.Exchange needs { Feature, Runtime, sql.Db,
     }
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
         let path = std.bytes.to_str(req.path()) ?? ""
-        if is_api(path) { serve_api(meta, req) } else { serve_other(site, meta, req) }
+        if is_api(path) || meta.route_id != http.NO_ROUTE { serve_api(meta, req) } else { serve_other(site, meta, req) }
     }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Runtime.unlisten(meta.conn_id) }
 }

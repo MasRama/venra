@@ -3,6 +3,8 @@ namespace cli
 /// Checks the code, then lets the application check its settings, database and frontend.
 pub fn examine() -> u8 needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     if !std.sys.Fs.exists("package.blood")? { fail problem("There is no package.blood here. Run this in the folder of a Venra application.") }
+    let stale = update_views(false)?
+    if stale.len() > 0 { fail problem("Out of date: ${std.text.join(stale, ", ")}. Run venra views.") }
     if !succeeds("blood", ["check"], "")? { return 1 }
     if succeeds("blood", ["run", "app.main", "--", "doctor"], "")? { 0 } else { 1 }
 }

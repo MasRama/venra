@@ -1,0 +1,139 @@
+namespace venra
+
+/// Served as `/venra.js`: sends forms to the API and keeps live parts of a page up to date.
+priv const BROWSER_SCRIPT: str = r##"const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+
+/** The fields of a form as JSON. `tags[]` becomes a list; a checkbox without a value becomes true or false. */
+function fields(form, submitter) {
+  const out = {};
+  for (const [name, value] of new FormData(form, submitter)) {
+    if (name.endsWith('[]')) (out[name.slice(0, -2)] ??= []).push(value);
+    else out[name] = value;
+  }
+  for (const input of form.elements) {
+    if (!input.name || input.disabled) continue;
+    if (input.type === 'checkbox' && !input.hasAttribute('value')) out[input.name] = input.checked;
+    else if (input.type === 'checkbox' && input.name.endsWith('[]')) out[input.name.slice(0, -2)] ??= [];
+    else if (input.type === 'number' || 'number' in input.dataset) out[input.name] = input.value === '' ? null : Number(input.value);
+  }
+  return out;
+}
+
+async function send(form, submitter) {
+  if (!cookie('csrf_token')) await fetch('/api/auth/csrf');
+  const files = form.enctype === 'multipart/form-data';
+  const res = await fetch(form.getAttribute('action'), {
+    method: (form.dataset.method ?? 'post').toUpperCase(),
+    headers: { 'X-CSRF-Token': cookie('csrf_token'), ...(!files && { 'Content-Type': 'application/json' }) },
+    body: files ? new FormData(form, submitter) : JSON.stringify(fields(form, submitter)),
+  });
+  const answer = await res.json().catch(() => ({ message: 'The server gave no usable answer.' }));
+  if (!res.ok) throw Object.assign(new Error(answer.message), { fields: answer.errors ?? {} });
+  return answer.data;
+}
+
+/** Puts each message beside its field, in `[data-error="<name>"]`, and the rest in `[data-error]`. */
+function explain(form, error) {
+  const rest = [];
+  for (const [name, messages] of Object.entries(error?.fields ?? {})) {
+    const place = form.querySelector(`[data-error="${CSS.escape(name)}"]`);
+    const input = form.elements.namedItem(name);
+    if (input instanceof Element) input.setAttribute('aria-invalid', 'true');
+    if (place) place.textContent = messages[0]; else rest.push(messages[0]);
+  }
+  if (error && !Object.keys(error.fields ?? {}).length) rest.push(error.message);
+  let place = form.querySelector('[data-error=""]');
+  if (!place && rest.length) {
+    place = document.createElement('p');
+    place.dataset.error = '';
+    place.setAttribute('role', 'alert');
+    form.append(place);
+  }
+  if (place) place.textContent = rest.join(' ');
+}
+
+/** Where to go after a form: `data-then-two-factor-required` when the answer says `twoFactorRequired`, else `data-then`. */
+function destination(form, data) {
+  for (const [name, value] of Object.entries(data ?? {})) {
+    const then = value === true && form.dataset[`then${name[0].toUpperCase()}${name.slice(1)}`];
+    if (then) return then;
+  }
+  return form.dataset.then;
+}
+
+document.addEventListener('submit', async (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || !form.getAttribute('action')?.startsWith('/api/')) return;
+  event.preventDefault();
+  if (form.ariaBusy === 'true' || (form.dataset.confirm && !confirm(form.dataset.confirm))) return;
+  form.ariaBusy = 'true';
+  for (const old of form.querySelectorAll('[data-error]')) old.textContent = '';
+  for (const old of form.querySelectorAll('[aria-invalid]')) old.removeAttribute('aria-invalid');
+  try {
+    const then = destination(form, await send(form, event.submitter));
+    if (then) return location.assign(then);
+    form.reset();
+    await refresh();
+  } catch (error) {
+    explain(form, error);
+  } finally {
+    form.ariaBusy = null;
+  }
+});
+
+const parts = () => [...document.querySelectorAll('[data-live][id]')];
+/** Someone is typing in this part, so replacing it would lose their text. */
+const busy = (part) => part.contains(document.activeElement) && document.activeElement.matches('input, textarea, select, [contenteditable]');
+
+let asked = 0;
+/** Fetches this page again and replaces its live parts. A page without any is reloaded. */
+async function refresh() {
+  if (!parts().length) return location.reload();
+  const turn = ++asked;
+  const res = await fetch(location.href, { cache: 'no-store' });
+  if (res.redirected) return location.assign(res.url);
+  if (!res.ok || turn !== asked) return;
+  const next = new DOMParser().parseFromString(await res.text(), 'text/html');
+  for (const part of parts()) {
+    const fresh = next.getElementById(part.id);
+    if (!fresh) continue;
+    // A part that took the focus below carries a tabindex the server does not know of.
+    if (part.hasAttribute('tabindex')) fresh.tabIndex = part.tabIndex;
+    if (fresh.outerHTML === part.outerHTML) continue;
+    if (busy(part)) { part.addEventListener('focusout', soon, { once: true }); continue; }
+    const focus = part.contains(document.activeElement) && document.activeElement;
+    part.replaceWith(fresh);
+    if (!focus) continue;
+    const again = focus.id && document.getElementById(focus.id);
+    if (!again) fresh.tabIndex = -1;
+    (again || fresh).focus({ preventScroll: true });
+  }
+}
+
+let timer;
+function soon() {
+  clearTimeout(timer);
+  timer = setTimeout(() => refresh().catch(() => {}), 80);
+}
+
+const topics = new Set(parts().flatMap((part) => part.dataset.live.split(' ').filter(Boolean)));
+if (topics.size) {
+  const stream = new EventSource('/api/events');
+  let dropped = false;
+  for (const topic of topics) stream.addEventListener(topic, soon);
+  stream.addEventListener('error', () => { dropped = true; });
+  // Signals sent while the connection was down are lost, so look again once it is back.
+  stream.addEventListener('stream.ready', () => { if (dropped) soon(); dropped = false; });
+  stream.addEventListener('stream.ended', () => { stream.close(); location.reload(); });
+}
+"##
+
+/// Added during development: reloads the page once the program has been restarted.
+priv const RELOAD_SCRIPT: str = r##"
+let started;
+setInterval(async () => {
+  const now = await fetch('/venra.started').then((r) => r.text()).catch(() => started);
+  if (started && now !== started) location.reload();
+  started = now;
+}, 700);
+"##

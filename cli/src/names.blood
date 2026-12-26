@@ -40,8 +40,8 @@ pub fn pascal(name: str) -> str { joined_words(name, "") }
 pub fn title(name: str) -> str { joined_words(name, " ") }
 
 /// Names the framework, the language or the generated application already use.
-priv const TAKEN: [str; 16] = [
-    "auth", "events", "http", "main", "move", "mut", "venra", "package", "permissions", "roles",
+priv const TAKEN: [str; 18] = [
+    "auth", "events", "http", "layout", "main", "move", "mut", "venra", "package", "pages", "permissions", "roles",
     "sessions", "sql", "std", "tests", "users", "workspace",
 ]
 

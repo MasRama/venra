@@ -152,6 +152,12 @@ pub fn App.delete(mut a: App, path: str, name: str, move access: Access, options
     a.route(.Delete, path, name, move access, options)
 }
 
+/// Whether the application answers with pages of its own, rather than only an API.
+pub fn App.has_pages(a: App) -> bool {
+    for r in a.routes { if !is_api(r.path) { return true } }
+    false
+}
+
 /// Declares the permission `<resource>.<action>`. The admin role always receives it.
 pub fn App.permission(mut a: App, resource: str, action: str, name: str, move description: Option<str> = .None) {
     if !is_segment(resource) || !is_segment(action) {

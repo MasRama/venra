@@ -5,7 +5,7 @@
   </picture>
 </h1>
 
-A web framework in [Blood](https://github.com/anomalyco/blood): accounts, roles, live updates and SQLite in one program.
+A web framework in [Blood](https://github.com/anomalyco/blood): accounts, roles, HTML views, live updates and SQLite in one program.
 
 ![Roles in the example application](docs/roles.png)
 
@@ -30,10 +30,12 @@ venra new shop
 cd shop
 venra make feature notes
 blood run app.main -- setup
-blood run app.main
+venra dev
 ```
 
-`venra new` writes an application that has the framework as a dependency, on the same release as the command. `--framework <git address>@<tag or commit>` picks another version. `make feature` adds a table, two permissions, three routes, live updates and a test, and stacks the feature in `src/main.blood`. `venra doctor` checks code, settings, database and frontend.
+No Node, no bundler. `venra dev` builds, runs and reloads the browser after every change.
+
+`venra new` writes an application that has the framework as a dependency, on the same release as the command. `--framework <git address>@<tag or commit>` picks another version. `make feature` adds a table, two permissions, a page, an API, live updates and a test, and stacks the feature in `src/main.blood`. `venra doctor` checks code, views, settings, database and frontend.
 
 ## A feature
 
@@ -69,6 +71,28 @@ A route without an access rule does not compile. A rule that names an undeclared
 `RouteOptions { sensitive, heavy, max_body }` adds the strict rate limit, a worker task or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
 
 Before a route runs, the framework has applied rate limits, CSRF, the session, the temporary password rule and the body limit.
+
+## Views
+
+Pages are written in `.venra` files, HTML with Blood in it:
+
+```html
+@view page(me: venra.Viewer, notes: [Note])
+@wrap app.layout.shell("Notes", me)
+<ul id="notes" data-live="notes.changed">
+  @for note in notes
+  <li><a href="/notes/{{ note.id }}">{{ note.title }}</a></li>
+  @empty
+  <li>Nothing here yet</li>
+  @end
+</ul>
+@end
+@end
+```
+
+Views become Blood code, so a misspelled field stops the build with the line of the template. Values are escaped for the place they stand in; where they could become a script, they do not compile. A small built-in script sends forms and updates the `data-live` parts of open pages. [How views work](docs/views.md)
+
+An application can also use a JavaScript frontend in `web/`, as the example does.
 
 ## Tests
 

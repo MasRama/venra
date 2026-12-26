@@ -38,6 +38,9 @@ priv const MAX_FORWARDED: u64 = 32
 
 priv fn is_api(path: str) -> bool { path.starts_with("/api/") }
 
+/// Whether the request is for one of the application's own pages.
+priv fn for_page(r: Incoming) -> bool { r.route is .Some(_) && !is_api(r.path) }
+
 priv fn changes_state(method: http.Method) -> bool { !(method is .Get || method is .Head || method is .Options) }
 
 priv fn safe_request_id(raw: str) -> bool {
@@ -122,7 +125,7 @@ priv fn too_large() -> Refusal { refusal(413, "PAYLOAD_TOO_LARGE", "Request body
 
 /// Pages someone with a temporary password may still use.
 priv fn open_before_password_change(path: str) -> bool {
-    path == "/api/auth/csrf" || path == "/api/auth/me" || path == "/api/auth/change-password" || path == "/api/auth/logout"
+    path == "/api/auth/csrf" || path == "/api/auth/me" || path == "/api/auth/change-password" || path == "/api/auth/logout" || path == SIGN_IN_PATH
 }
 
 /// Every check that comes before the route itself, in order: rate limits, CSRF, temporary password,
@@ -130,7 +133,7 @@ priv fn open_before_password_change(path: str) -> bool {
 pub fn check_request(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     let id = trimmed(r.request_id)
     let pass = Pass { request_id: if safe_request_id(id) { id } else { new_id()? }, ip: client_ip(r) }
-    if !is_api(r.path) {
+    if !is_api(r.path) && r.route is .None {
         if length > Runtime.config().max_json_bytes { pass.refused = .Some(too_large()) }
         return pass
     }
@@ -186,8 +189,37 @@ priv fn refused(r: Refusal) -> Outgoing {
     out
 }
 
+/// `message` as a page.
+priv fn problem(status: u16, message: str) -> Outgoing needs { Feature } {
+    outgoing_page(status, Feature.problem(status, message) ?? plain_problem(status, message))
+}
+
+priv fn outgoing_page(status: u16, html: Html) -> Outgoing {
+    let text = html.text()
+    let bytes: [u8] = text
+    Outgoing { status, kind: "text/html; charset=utf-8", body: bytes.to_vec(), headers: [("Cache-Control", "private, no-store")] }
+}
+
+/// A refusal in the form the visitor asked for: JSON from the API, and from a page another page.
+/// Those who have to sign in or choose a password first are sent there.
+priv fn turned_down(r: Incoming, no: Refusal) -> Outgoing needs { Feature, Runtime } {
+    if !for_page(r) { return refused(no) }
+    let sign_in = false
+    for route in Runtime.app().routes { if route.path == SIGN_IN_PATH { sign_in = true } }
+    if sign_in && r.path != SIGN_IN_PATH && (no.status == 401 || no.code == "PASSWORD_CHANGE_REQUIRED") {
+        let m = Markup.new()
+        m.part(if r.query.len() > 0 { "${r.path}?${r.query}" } else { r.path.clone() })
+        let out = plain(303, "")
+        out.headers.push(("Location", "$SIGN_IN_PATH?next=${(move m).html().text()}"))
+        return out
+    }
+    let out = problem(no.status, no.message)
+    if no.retry_after is .Some(s) { out.headers.push(("Retry-After", "$s")) }
+    out
+}
+
 /// Logs what went wrong and answers a plain 500. Only development shows the reason.
-priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Runtime } {
+priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Feature, Runtime } {
     let j = Json.object()
     j.text("requestId", pass.request_id)
     j.text("method", method_word(r.method))
@@ -196,7 +228,7 @@ priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Runtime }
     j.text("error", what)
     Runtime.log(50, "Unhandled application error", (move j).done())
     let message = if Runtime.config().mode == .Development { what.clone() } else { "Internal Server Error" }
-    refused(refusal(500, "INTERNAL_ERROR", message))
+    turned_down(r, refusal(500, "INTERNAL_ERROR", message))
 }
 
 priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
@@ -226,10 +258,11 @@ priv fn outgoing(answer: Answer, c: Ctx) -> Outgoing {
             let bytes: [u8] = text
             Outgoing { status: answer.status, kind: "text/plain; charset=UTF-8", body: bytes.to_vec(), headers: [] }
         }
+        .Page { html } => outgoing_page(answer.status, html),
         .File { kind, bytes } => Outgoing { status: answer.status, kind: kind.clone(), body: bytes.clone(), headers: [] },
         .Stream => Outgoing { status: 200, kind: "text/event-stream", body: [], headers: [], stream: c.actor.clone() },
     }
-    out.headers = c.headers.clone()
+    for h in c.headers { out.headers.push(h.clone()) }
     out
 }
 
@@ -253,7 +286,7 @@ priv fn call_feature(r: Incoming, pass: Pass, route: Route) -> Outgoing needs { 
         outgoing(answer, c)
     } catch {
         Refusal { status, code, message, errors, current, retry_after } => {
-            let out = refused(Refusal { status, code, message, errors, current, retry_after })
+            let out = turned_down(r, Refusal { status, code, message, errors, current, retry_after })
             for h in c.headers { out.headers.push(h.clone()) }
             out
         }
@@ -277,10 +310,10 @@ priv fn pass_for(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db } {
     }
 }
 
-/// Answers one API request that passed its checks.
+/// Answers one request to a declared route that passed its checks.
 priv fn answer_api(r: Incoming, pass: Pass) -> Outgoing needs { Feature, Runtime, sql.Db } {
     if pass.refused is .Some(no) {
-        return if no.status == 500 { broken(r, pass, no.message) } else { refused(no) }
+        return if no.status == 500 { broken(r, pass, no.message) } else { turned_down(r, no) }
     }
     match r.route {
         .Some(route) => call_feature(r, pass, route),
@@ -327,7 +360,7 @@ priv fn quiet(path: str) -> bool {
 }
 
 priv fn log_request(r: Incoming, pass: Pass, status: u16) needs { Runtime } {
-    if quiet(r.path) || !(is_api(r.path) || status >= 400) { return }
+    if quiet(r.path) || !(is_api(r.path) || for_page(r) || status >= 400) { return }
     let j = Json.object()
     j.text("requestId", pass.request_id)
     j.text("method", method_word(r.method))

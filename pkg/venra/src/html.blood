@@ -1,0 +1,148 @@
+namespace venra
+
+/// Finished HTML. Views return it, and showing it in another view does not escape it again.
+pub struct Html { priv text: str }
+
+/// The HTML as text.
+pub fn Html.text(h: Html) -> str { h.text.clone() }
+
+/// Marks `text` as HTML that is safe to send as it is. Never pass anything a visitor wrote.
+pub fn trusted_html(text: str) -> Html { Html { text: text.clone() } }
+
+/// `text` with the characters that mean something in HTML written as entities.
+pub fn escaped(text: str) -> str {
+    let out: str = ""
+    push_escaped(mut out, text)
+    out
+}
+
+priv fn push_escaped(mut out: str, text: str) {
+    let bytes: [u8] = text
+    let from: u64 = 0
+    for i in 0..bytes.len {
+        let entity: view str = match bytes[i] {
+            38 => "&amp;",
+            60 => "&lt;",
+            62 => "&gt;",
+            34 => "&quot;",
+            39 => "&#39;",
+            _ => continue,
+        }
+        out.push(text[from..i])
+        out.push(entity)
+        from = i + 1
+    }
+    out.push(text[from..])
+}
+
+/// What `{{ }}` can show. Text is escaped; an absent value shows nothing.
+pub trait Shown { fn show_in(x: Self, mut out: str) }
+
+impl Shown for str { fn show_in(x: str, mut out: str) { push_escaped(mut out, x) } }
+impl Shown for Html { fn show_in(x: Html, mut out: str) { out.push(x.text) } }
+impl Shown for i64 { fn show_in(x: i64, mut out: str) { out.push("$x") } }
+impl Shown for u64 { fn show_in(x: u64, mut out: str) { out.push("$x") } }
+impl Shown for f64 { fn show_in(x: f64, mut out: str) { out.push("$x") } }
+impl<T: Shown> Shown for Option<T> {
+    fn show_in(x: Option<T>, mut out: str) { if x is .Some(v) { Shown.show_in(v, mut out) } }
+}
+
+/// Collects a page piece by piece. The code `venra views` writes uses it; views themselves do not.
+pub struct Markup { priv out: str }
+
+pub fn Markup.new() -> Markup { Markup { out: "" } }
+
+/// Adds the template's own HTML.
+pub fn Markup.raw(mut m: Markup, text: str) { m.out.push(text) }
+
+/// Adds a value.
+pub fn Markup.put<T: Shown>(mut m: Markup, x: T) { Shown.show_in(x, mut m.out) }
+
+/// Adds an address at the start of `href`, `src` and the like. One that could run a script becomes `#`.
+pub fn Markup.link(mut m: Markup, url: str) { push_escaped(mut m.out, if safe_url(url) { url } else { "#" }) }
+
+/// Adds a value inside an address, percent-encoded so that it stays one part of it.
+pub fn Markup.part<T: std.Show>(mut m: Markup, x: T) {
+    let text = std.text.show(x)
+    let bytes: [u8] = text
+    let digits: [u8] = "0123456789ABCDEF"
+    for b in bytes {
+        if is_alnum(b) || b == 45 || b == 46 || b == 95 || b == 126 { m.out.push_byte(b) } else {
+            m.out.push("%")
+            m.out.push_byte(digits[(b >> 4).to_u64()])
+            m.out.push_byte(digits[(b & 15).to_u64()])
+        }
+    }
+}
+
+/// Adds an attribute without a value, such as `disabled`, when `on`.
+pub fn Markup.flag(mut m: Markup, name: str, on: bool) { if on { m.out.push(" $name") } }
+
+/// The finished HTML.
+pub fn Markup.html(move m: Markup) -> Html {
+    let Markup { out } = move m
+    Html { text: move out }
+}
+
+/// Whether a browser can follow `url` without running a script.
+priv fn safe_url(url: str) -> bool {
+    if has_control(url) || url.starts_with(" ") { return false }
+    let bytes: [u8] = url
+    for i in 0..bytes.len {
+        if bytes[i] == 47 || bytes[i] == 63 || bytes[i] == 35 { return true }
+        if bytes[i] == 58 {
+            let head: view str = url[0..i]
+            let scheme = std.text.ascii_lower_str(head.to_owned())
+            return scheme == "https" || scheme == "http" || scheme == "mailto" || scheme == "tel"
+        }
+    }
+    true
+}
+
+/// `path` when it leads somewhere in this application, otherwise `/`. For addresses that come from a query.
+pub fn local_path(path: str) -> str {
+    if path.starts_with("/") && !path.starts_with("//") && !path.contains("\\") && !has_control(path) { path.clone() } else { "/" }
+}
+
+/// The signed-in account and what it may do, for views.
+pub struct Viewer { pub id: str, pub name: str, pub email: str, pub admin: bool, priv permissions: Vec<str> }
+
+/// Whether the account holds the permission `slug`. Administrators hold them all.
+pub fn Viewer.may(v: Viewer, slug: str) -> bool { v.admin || v.permissions.contains(slug) }
+
+/// Every permission the account holds.
+pub fn Viewer.permissions(v: Viewer) -> Vec<str> { v.permissions.clone() }
+
+/// The signed-in account with its permissions. Refuses with 401 when nobody is signed in.
+pub fn Ctx.viewer(c: Ctx) -> Viewer needs { sql.Db } fails { Refusal, sql.Error } {
+    let me = c.me()?
+    Viewer { admin: is_admin(me.id)?, permissions: permissions_of(me.id)?, id: me.id, name: me.name, email: me.email }
+}
+
+/// Answers with a page.
+pub fn page(html: Html) -> Answer { page_with(200, html) }
+
+/// As `page`, with a status such as 404.
+pub fn page_with(status: u16, html: Html) -> Answer { Answer { status, payload: .Page { html: html.clone() } } }
+
+/// Sends the browser to another page.
+pub fn Ctx.go_to(mut c: Ctx, path: str) -> Answer {
+    c.header("Location", path)
+    Answer { status: 303, payload: .Plain { text: "" } }
+}
+
+/// Where visitors who are not signed in are sent, when a feature declares it.
+priv const SIGN_IN_PATH: str = "/sign-in"
+
+/// The page shown for a refusal when the application has none of its own.
+priv fn plain_problem(status: u16, message: str) -> Html {
+    let m = Markup.new()
+    m.raw("<!doctype html>\n<html lang=\"en\">\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>")
+    m.put(message)
+    m.raw("</title>\n<style>:root { color-scheme: light dark } body { margin: 15vh auto; width: min(100% - 2.5rem, 30rem); font: 1rem/1.5 system-ui, sans-serif }</style>\n<h1>")
+    m.put(message)
+    m.raw("</h1>\n<p>Error ")
+    m.put(status.to_u64())
+    m.raw(". <a href=\"/\">Go to the start page</a></p>\n</html>\n")
+    (move m).html()
+}

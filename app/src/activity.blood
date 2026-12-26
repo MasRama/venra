@@ -122,4 +122,5 @@ pub layer ActivityLog: venra.Feature needs { venra.Feature, venra.Runtime, sql.D
         if feature != "activity" { return venra.Feature.maintain(feature, task)? }
         prune()?
     }
+    ..
 }
