@@ -9,10 +9,13 @@ pub fn try_out() needs { Feature, Runtime, sql.Db } fails { sql.Error, Trouble }
 
 /// A browser in a test. Its requests take the whole way through the application: router, limits,
 /// CSRF, access rules and features. Only the network is left out.
-pub struct Client { priv session: str, pub id: str }
+pub struct Client { priv session: str, priv key: str, pub id: str }
 
 /// Someone who is not signed in.
-pub fn visitor() -> Client { Client { session: "", id: "" } }
+pub fn visitor() -> Client { with_key("") }
+
+/// A program that sends `Authorization: Bearer <key>` instead of cookies, as callers of an API do.
+pub fn with_key(key: str) -> Client { Client { session: "", key: key.clone(), id: "" } }
 
 /// A new account that holds exactly these permissions, signed in.
 pub fn account_with(name: str, permissions: [str]) -> Client needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
@@ -37,7 +40,7 @@ pub fn administrator() -> Client needs { Runtime, sql.Db } fails { sql.Error, Tr
 priv fn enter_as(name: str, role: str) -> Client needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     let email = "${new_id()?}@test.invalid"
     let .Some(account) = create_account(name, email, "no password", .Some([role.clone()]))? else { fail trouble("The test account already exists") }
-    Client { session: start_session(account.id, "127.0.0.1", .None)?, id: account.id.clone() }
+    Client { session: start_session(account.id, "127.0.0.1", .None)?, key: "", id: account.id.clone() }
 }
 
 /// Sends a request with a JSON body, or without one when `body` is empty.
@@ -47,6 +50,7 @@ pub fn Client.send(c: Client, method: http.Method, path: str, body: str = "") ->
     let cookies: str = "$CSRF_COOKIE=test"
     if c.session.len() > 0 { cookies.push("; $SESSION_COOKIE=${c.session}") }
     req = (move req).header("Cookie", cookies)
+    if c.key.len() > 0 { req = (move req).header("Authorization", "Bearer ${c.key}") }
     if body.len() > 0 { req = (move req).body_json(body) }
     provide { Connections.Memory, Web(Runtime.config()) } { http.call_exchange(req) }
 }

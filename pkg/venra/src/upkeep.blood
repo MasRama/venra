@@ -29,6 +29,7 @@ priv fn run_and_log(task: Task) needs { Feature, Runtime, sql.Db, std.sys.Fs, st
 
 priv fn watch_live() needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     sweep_streams()?
+    Runtime.tidy_written()
     for room in Runtime.expire_editors() { publish(room)? }
 }
 

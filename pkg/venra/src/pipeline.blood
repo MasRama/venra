@@ -12,6 +12,7 @@ pub struct Incoming {
     pub host: str = "",
     /// The `X-CSRF-Token` header, or the field `csrf_token` of a plain form.
     pub csrf: str = "",
+    pub authorization: str = "",
     pub request_id: str = "",
     pub forwarded: Option<str> = .None,
     /// The `X-Test-Ip` header, read in test mode only.
@@ -21,6 +22,7 @@ pub struct Incoming {
     pub content_type: str = "",
     pub accepts_gzip: bool = false,
     pub ip: u32 = 0,
+    pub conn: u64 = 0,
     pub started: i64 = 0,
 }
 
@@ -255,12 +257,14 @@ priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
         content_type: r.content_type.clone(),
         cookies: r.cookies.clone(),
         host: r.host.clone(),
+        authorization: r.authorization.clone(),
         ip: pass.ip.clone(),
         user_agent: r.user_agent.clone(),
         request_id: pass.request_id.clone(),
         csrf: pass.csrf.clone(),
         actor: pass.actor.clone(),
         headers: [],
+        conn: r.conn,
     }
 }
 
@@ -273,6 +277,7 @@ priv fn outgoing(answer: Answer, c: Ctx) -> Outgoing {
         }
         .Page { html } => outgoing_page(answer.status, html),
         .File { kind, bytes } => Outgoing { status: answer.status, kind: kind.clone(), body: bytes.clone(), headers: [] },
+        .Written => Outgoing { status: 200, kind: "text/plain; charset=UTF-8", body: [], headers: [] },
         .Stream => Outgoing { status: 200, kind: "text/event-stream", body: [], headers: [], stream: c.actor.clone() },
     }
     for h in c.headers { out.headers.push(h.clone()) }

@@ -33,8 +33,11 @@ priv fn boundary_of(content_type: str) -> Option<str> {
     if name.len() == 0 || name.len() > 70 { .None } else { .Some(name) }
 }
 
-/// The file sent in the form field `field`, if the request is a form with one.
-pub fn Ctx.upload(c: Ctx, field: str) -> Option<Upload> {
+/// One part of a form sent as `multipart/form-data`. `file` is the name of the file, if it is one.
+priv struct Part { name: str, file: Option<str>, kind: str, bytes: Vec<u8> }
+
+/// The first part of the form that is called `field`, and is a file when `only_file`.
+priv fn part_of(c: Ctx, field: str, only_file: bool) -> Option<Part> {
     let .Some(boundary) = boundary_of(c.content_type) else { return .None }
     let data: [u8] = c.body
     let fence: str = "\r\n--$boundary"
@@ -61,11 +64,31 @@ pub fn Ctx.upload(c: Ctx, field: str) -> Option<Upload> {
                 kind = trimmed(value)
             }
         }
-        if name is .Some(n) && n == field && file is .Some(f) {
+        if name is .Some(n) && n == field && (!only_file || file is .Some(_)) {
             let from = head_end + 4
             let bytes = if from < end { data[from..end].to_vec() } else { [] }
-            return .Some(Upload { name: f, kind, bytes })
+            return .Some(Part { name: n, file, kind, bytes })
         }
         at = end + fence.len()
     }
 }
+
+/// The file sent in the form field `field`, if the request is a form with one.
+pub fn Ctx.upload(c: Ctx, field: str) -> Option<Upload> {
+    match part_of(c, field, true) {
+        .Some(p) => .Some(Upload { name: p.file ?? "", kind: p.kind.clone(), bytes: p.bytes.clone() }),
+        .None => .None,
+    }
+}
+
+/// The text of the form field `field` in a form that may also carry files, as `curl -F` sends it.
+/// A text file sent in the field counts as its text.
+pub fn Ctx.form_text(c: Ctx, field: str) -> Option<str> {
+    match part_of(c, field, false) {
+        .Some(p) => try { .Some(std.text.from_utf8_slice(p.bytes)?) } catch { _ => .None },
+        .None => .None,
+    }
+}
+
+/// Whether the request is a form that may carry files.
+pub fn Ctx.is_file_form(c: Ctx) -> bool { boundary_of(c.content_type) is .Some(_) }

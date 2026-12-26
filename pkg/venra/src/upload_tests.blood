@@ -1,0 +1,15 @@
+namespace venra
+
+test "text, files and the key of a request" {
+    let c = Ctx {
+        feature: "", route: "", method: .Post, path: "/", params: [], query: [], cookies: "", host: "", ip: "", user_agent: .None, request_id: "", csrf: "", actor: .None, headers: [],
+        content_type: "multipart/form-data; boundary=xx",
+        body: std.slice.to_vec<u8>("--xx\r\nContent-Disposition: form-data; name=\"format\"\r\n\r\nhtml\r\n--xx\r\nContent-Disposition: form-data; name=\"content\"; filename=\"a.html\"\r\nContent-Type: text/html\r\n\r\n<p>\u{e9}</p>\r\n--xx--\r\n"),
+    }
+    assert c.is_file_form() && c.form_text("format") == .Some("html") && c.form_text("content") == .Some("<p>\u{e9}</p>")
+    assert c.form_text("none") is .None && c.upload("format") is .None
+    assert c.bearer() is .None
+    c.authorization = "bearer  key-1 "
+    assert c.bearer() == .Some("key-1")
+    assert c.upload("content") is .Some(file) && file.name == "a.html" && file.kind == "text/html"
+}

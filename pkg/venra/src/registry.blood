@@ -28,13 +28,14 @@ pub struct Route {
     pub sensitive: bool,
     pub heavy: bool,
     pub stream: bool,
+    pub pieces: bool,
     pub cross_site: bool,
     pub max_body: u64,
 }
 
 /// Whether a worker task answers the route. Reading routes run side by side on workers; the others
 /// run one at a time, unless they are heavy. A live stream has to be opened by the server's own task.
-pub fn Route.on_worker(r: Route) -> bool { (r.heavy || r.method == .Get) && !r.stream }
+pub fn Route.on_worker(r: Route) -> bool { (r.heavy || r.pieces || r.method == .Get) && !r.stream }
 
 /// The method as it is written in a request.
 pub fn method_word(method: http.Method) -> str {
@@ -58,6 +59,8 @@ pub struct RouteOptions {
     pub heavy: bool = false,
     /// Answers with `.Stream`: the connection stays open for live updates.
     pub stream: bool = false,
+    /// Answers piece by piece with `c.open` and `c.write`, on a task apart from the workers. Up to 32 at once.
+    pub pieces: bool = false,
     /// Takes requests without the CSRF token, such as those of an API that checks a key of its own.
     /// Nobody is signed in on such a route, whatever cookies the request has.
     pub cross_site: bool = false,
@@ -150,6 +153,7 @@ pub fn App.route(mut a: App, method: http.Method, path: str, name: str, move acc
         sensitive: options.sensitive,
         heavy: options.heavy,
         stream: options.stream,
+        pieces: options.pieces,
         cross_site: options.cross_site,
         max_body: options.max_body,
     })
