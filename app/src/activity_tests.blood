@@ -1,4 +1,4 @@
-namespace app
+namespace app.activity
 
 test "only accounts with the permission see the activity log" {
     provide {
@@ -8,7 +8,7 @@ test "only accounts with the permission see the activity log" {
         venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
         venra.Feature.Base,
         venra.Auth(.Closed),
-        Users,
+        app.users.Users,
         ActivityLog,
     } {
         venra.try_out()?

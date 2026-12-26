@@ -1,0 +1,48 @@
+namespace app.security
+
+priv fn declare(mut app: venra.App) {
+    app.begin("security")
+    app.get("/security", "show", .SignedIn)
+}
+
+priv fn first_in(text: str, names: [(str, str)]) -> str {
+    for n in names { if text.contains(n.0) { return n.1.clone() } }
+    ""
+}
+
+/// What a browser calls itself, as people know it: `Chrome on Linux`.
+priv fn device(agent: Option<str>) -> str {
+    let .Some(text) = agent else { return "Unknown device" }
+    // Browsers name the ones they descend from too, so the most particular name comes first.
+    let browser = first_in(text, [("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"), ("Safari/", "Safari")])
+    let system = first_in(text, [("iPhone", "iOS"), ("iPad", "iOS"), ("Android", "Android"), ("Mac OS X", "macOS"), ("Windows", "Windows"), ("Linux", "Linux")])
+    if browser.len() > 0 && system.len() > 0 { return "$browser on $system" }
+    if browser.len() > 0 { return browser }
+    if system.len() > 0 { system } else { "Another program" }
+}
+
+priv fn show(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.me()?
+    let since = venra.two_factor_since(me.id)?
+    let step = match c.ask("step") ?? "" {
+        "setup" => if since is .None { start() } else { venra.no_html() },
+        "codes" => if since is .Some(_) { renew() } else { venra.no_html() },
+        "off" => if since is .Some(_) { turn_off() } else { venra.no_html() },
+        _ => venra.no_html(),
+    }
+    let state = if step.is_empty() { state(since, venra.recovery_codes_left(me.id)?) } else { step }
+    venra.page(page(c.viewer()?, me, state, venra.sessions_of(me.id)?))
+}
+
+/// The page for two-factor sign-in and the browsers that are signed in. `venra.Auth` holds both and their API.
+pub layer Security: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "security" { return venra.Feature.handle(mut c)? }
+        show(c)?
+    }
+    ..
+}

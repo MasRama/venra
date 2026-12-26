@@ -1,0 +1,47 @@
+namespace app.pages
+
+priv fn declare(mut app: venra.App) {
+    app.begin("pages")
+    app.get("/", "home", .Public)
+    app.get("/sign-in", "sign-in", .Public)
+    app.get("/register", "register", .Public)
+    app.get("/dashboard", "dashboard", .SignedIn)
+}
+
+/// Shows the step of signing in that comes next. Pages send visitors here when they have to sign in.
+priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
+    let next = venra.local_path(c.ask("next") ?? "/dashboard")
+    if c.actor is .Some(me) {
+        if me.must_change_password { return venra.page(new_password(next)) }
+        return c.go_to(next)
+    }
+    venra.page(match c.ask("step") ?? "" {
+        "code" => code(next),
+        "recovery" => recovery(next),
+        _ => sign_in(next),
+    })
+}
+
+priv fn register_page(mut c: venra.Ctx) -> venra.Answer {
+    let next = venra.local_path(c.ask("next") ?? "/dashboard")
+    if c.actor is .Some(_) { c.go_to(next) } else { venra.page(register(next)) }
+}
+
+/// The start page, signing in and the dashboard.
+pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "pages" { return venra.Feature.handle(mut c)? }
+        match c.route {
+            "home" => venra.page(home(c.actor is .Some(_))),
+            "sign-in" => sign_in_page(mut c),
+            "register" => register_page(mut c),
+            _ => venra.page(dashboard(c.viewer()?)),
+        }
+    }
+    fn problem(status: u16, message: str) -> Option<venra.Html> { .Some(app.layout.missing_page(status.to_u64(), message)) }
+    ..
+}

@@ -1,0 +1,197 @@
+// Made by `venra views` from src/users.venra. Change that file, not this one.
+namespace app.users
+
+priv fn list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: venra.Html) -> venra.Html { // src/users.venra:1
+    let venra_out = venra.Markup.new()
+    let venra_out2 = venra.Markup.new()
+    let venra_out1 = venra.Markup.new()
+    {
+        {
+            if me.may("users.create") { // src/users.venra:4
+                venra_out2.raw("<a href=\"/users/new\" class=\"primary add\">New user</a>\n")
+            }
+        }
+        venra_out1.raw("<form class=\"search\" action=\"/users\" role=\"search\" aria-label=\"Find users\">\n  <label class=\"search-text\">\n    <span class=\"sr-only\">Search by name or email</span>\n    <svg viewBox=\"0 0 20 20\" fill=\"none\" aria-hidden=\"true\"><circle cx=\"9\" cy=\"9\" r=\"6\" stroke=\"currentColor\" stroke-width=\"1.8\"/><path d=\"m13.5 13.5 3.5 3.5\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"/></svg>\n    <input name=\"search\" type=\"search\" value=\"")
+        venra_out1.put(search) // src/users.venra:12
+        venra_out1.raw("\" placeholder=\"Search by name or email\">\n  </label>\n  <label class=\"search-limit\">\n    Per page\n    <select name=\"limit\" data-autosubmit>\n")
+        for n in [5i64, 10, 25, 50] { // src/users.venra:17
+            venra_out1.raw("      <option")
+            venra_out1.attribute("selected", n == limit) // src/users.venra:18
+            venra_out1.raw(">")
+            venra_out1.put(n) // src/users.venra:18
+            venra_out1.raw("</option>\n")
+        }
+        venra_out1.raw("    </select>\n  </label>\n  <button class=\"search-submit\">Search</button>\n</form>\n<section class=\"window\" id=\"list\" data-live=\"users.changed users.editing auth.roles-changed\" aria-labelledby=\"list-title\">\n  <div class=\"window-bar\">\n    <h2 id=\"list-title\">User accounts</h2>\n    <span class=\"count\">")
+        venra_out1.put(app.words.count(total, "total user", "total users")) // src/users.venra:27
+        venra_out1.raw("</span>\n  </div>\n")
+        if entries.len == 0 { // src/users.venra:29
+            venra_out1.raw("  <p class=\"empty\">No users match this search.</p>\n")
+        } else {
+            venra_out1.raw("  <div class=\"scroll\">\n    <table class=\"table\">\n      <thead><tr><th scope=\"col\">User</th><th scope=\"col\">Roles</th><th scope=\"col\">Actions</th></tr></thead>\n      <tbody>\n")
+            for entry in entries { // src/users.venra:36
+                venra_out1.raw("        ")
+                venra_out1.put(row(me, entry)) // src/users.venra:37
+                venra_out1.raw("\n")
+            }
+            venra_out1.raw("      </tbody>\n    </table>\n  </div>\n  ")
+            venra_out1.put(pager) // src/users.venra:42
+            venra_out1.raw("\n")
+        }
+        venra_out1.raw("</section>\n")
+    }
+    venra_out.put(app.layout.shell("Users", "/users", "Search accounts, manage access, and keep user records current.", me, (move venra_out1).html(), actions: (move venra_out2).html())) // src/users.venra:2
+    (move venra_out).html()
+}
+
+priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/users.venra:48
+    let venra_out = venra.Markup.new()
+    let user = entry.account // src/users.venra:49
+    let may = reach(me, user.id, entry.roles.any({ r => r.slug == venra.ADMIN_ROLE })) // src/users.venra:50
+    venra_out.raw("<tr>\n  <td>\n    <div class=\"who\">\n      ")
+    venra_out.put(badge(user)) // src/users.venra:54
+    venra_out.raw("\n      <div>\n        <strong>")
+    venra_out.put(user.name) // src/users.venra:56
+    venra_out.raw("</strong>\n        <small>")
+    venra_out.put(user.email) // src/users.venra:57
+    venra_out.raw("</small>\n")
+    if entry.editing.len() > 0 { // src/users.venra:58
+        venra_out.raw("        <span class=\"live\">")
+        venra_out.put(entry.editing) // src/users.venra:59
+        venra_out.raw(" editing</span>\n")
+    }
+    venra_out.raw("      </div>\n    </div>\n  </td>\n  <td>\n    <div class=\"chips\">\n")
+    let venra_none5 = true
+    for role in entry.roles { // src/users.venra:66
+        venra_out.raw("      <span class=\"chip ")
+        venra_out.put(venra.when(role.slug == venra.ADMIN_ROLE, "admin")) // src/users.venra:67
+        venra_out.raw("\">")
+        venra_out.put(role.name) // src/users.venra:67
+        venra_out.raw("</span>\n")
+        venra_none5 = false
+    }
+    if venra_none5 {
+        venra_out.raw("      <span class=\"muted\">No roles</span>\n")
+    }
+    venra_out.raw("    </div>\n  </td>\n  <td>\n    <div class=\"row-actions\">\n")
+    if may.edit || may.reset { // src/users.venra:75
+        let action = if may.edit { "Edit" } else { "Reset password" } // src/users.venra:76
+        venra_out.raw("      <a class=\"button small\" href=\"/users/")
+        venra_out.part(user.id) // src/users.venra:77
+        venra_out.raw("\" aria-label=\"")
+        venra_out.put(action) // src/users.venra:77
+        venra_out.raw(": ")
+        venra_out.put(user.name) // src/users.venra:77
+        venra_out.raw("\">")
+        venra_out.put(action) // src/users.venra:77
+        venra_out.raw("</a>\n")
+    }
+    if may.delete { // src/users.venra:79
+        venra_out.raw("      <form action=\"/api/users\" method=\"post\" data-method=\"delete\" data-confirm=\"Delete ")
+        venra_out.put(user.name) // src/users.venra:80
+        venra_out.raw("? This cannot be undone.\">\n        <input type=\"hidden\" name=\"ids[]\" value=\"")
+        venra_out.put(user.id) // src/users.venra:81
+        venra_out.raw("\">\n        <button class=\"button small danger\" aria-label=\"Delete ")
+        venra_out.put(user.name) // src/users.venra:82
+        venra_out.raw("\">Delete</button>\n      </form>\n")
+    }
+    venra_out.raw("    </div>\n  </td>\n</tr>\n")
+    (move venra_out).html()
+}
+
+priv fn badge(user: venra.Account) -> venra.Html { // src/users.venra:90
+    let venra_out = venra.Markup.new()
+    venra_out.raw("<span class=\"badge\" aria-hidden=\"true\">\n")
+    if user.avatar is .Some(url) { // src/users.venra:92
+        venra_out.raw("  <img src=\"")
+        venra_out.link(url) // src/users.venra:93
+        venra_out.raw("\" alt=\"\">\n")
+    } else {
+        venra_out.raw("  ")
+        venra_out.put(app.words.short(user.name)) // src/users.venra:95
+        venra_out.raw("\n")
+    }
+    venra_out.raw("</span>\n")
+    (move venra_out).html()
+}
+
+priv fn create(me: venra.Viewer, choices: [venra.RoleRow]) -> venra.Html { // src/users.venra:100
+    let venra_out = venra.Markup.new()
+    let venra_out6 = venra.Markup.new()
+    {
+        venra_out6.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">+</span>\n    <div><h2 id=\"form-title\">Create user</h2></div>\n    <a href=\"/users\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  <form class=\"fields\" action=\"/api/users\" method=\"post\" data-then=\"/users\">\n    <div class=\"field\">\n      <label for=\"name\">Name</label>\n      <input id=\"name\" name=\"name\" class=\"input\" autocomplete=\"off\" required autofocus>\n      <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n    </div>\n    <div class=\"field\">\n      <label for=\"email\">Email</label>\n      <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" autocomplete=\"off\" required>\n      <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n    </div>\n    <div class=\"field\">\n      <label for=\"password\">Password</label>\n      <input id=\"password\" name=\"password\" type=\"password\" class=\"input\" autocomplete=\"new-password\" required>\n      <p class=\"hint\">Required; use at least 8 characters.</p>\n      <p class=\"error\" data-error=\"password\" role=\"alert\"></p>\n    </div>\n    ")
+        venra_out6.put(role_choices(choices, [])) // src/users.venra:125
+        venra_out6.raw("\n    <p class=\"alert wrong all\" data-error role=\"alert\"></p>\n    <div class=\"sheet-foot all\"><button class=\"primary\">Create user</button><a href=\"/users\" class=\"plain\">Cancel</a></div>\n  </form>\n</section>\n")
+    }
+    venra_out.put(app.layout.shell("New user", "/users", "Open an account for someone. They can sign in right away.", me, (move venra_out6).html())) // src/users.venra:101
+    (move venra_out).html()
+}
+
+priv fn edit(me: venra.Viewer, user: venra.Account, may: Reach, choices: [venra.RoleRow], held: Vec<str>, editing: str) -> venra.Html { // src/users.venra:133
+    let venra_out = venra.Markup.new()
+    let own = me.id == user.id // src/users.venra:134
+    let venra_out7 = venra.Markup.new()
+    {
+        venra_out7.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">")
+        venra_out7.put(app.words.short(user.name)) // src/users.venra:138
+        venra_out7.raw("</span>\n    <div><h2 id=\"form-title\">")
+        venra_out7.put(user.name) // src/users.venra:139
+        venra_out7.raw("</h2><p>")
+        venra_out7.put(user.email) // src/users.venra:139
+        venra_out7.raw("</p></div>\n    <a href=\"/users\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  ")
+        venra_out7.put(app.layout.also_editing("users.editing", editing, "account")) // src/users.venra:142
+        venra_out7.raw("\n")
+        if may.edit { // src/users.venra:143
+            venra_out7.raw("  <form class=\"fields\" id=\"user\" action=\"/api/users/")
+            venra_out7.part(user.id) // src/users.venra:144
+            venra_out7.raw("\" method=\"post\" data-method=\"put\" data-then=\"/users\" data-live=\"users.changed\" data-editing=\"/api/users/")
+            venra_out7.put(user.id) // src/users.venra:144
+            venra_out7.raw("/editing\">\n    <input type=\"hidden\" name=\"revision\" value=\"")
+            venra_out7.put(user.revision) // src/users.venra:145
+            venra_out7.raw("\" data-number>\n    <p class=\"alert said all\" data-notice role=\"status\"></p>\n    <div class=\"field\">\n      <label for=\"name\">Name</label>\n      <input id=\"name\" name=\"name\" class=\"input\" value=\"")
+            venra_out7.put(user.name) // src/users.venra:149
+            venra_out7.raw("\" autocomplete=\"off\" required>\n      <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n    </div>\n    <div class=\"field\">\n      <label for=\"email\">Email</label>\n      <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" value=\"")
+            venra_out7.put(user.email) // src/users.venra:154
+            venra_out7.raw("\" autocomplete=\"off\" required")
+            venra_out7.attribute("disabled", !own && !me.admin) // src/users.venra:154
+            venra_out7.raw(">\n")
+            if !own && !me.admin { // src/users.venra:155
+                venra_out7.raw("      <p class=\"hint\">Only an administrator can change what someone signs in with.</p>\n")
+            }
+            venra_out7.raw("      <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n    </div>\n    ")
+            venra_out7.put(role_choices(choices, held)) // src/users.venra:160
+            venra_out7.raw("\n")
+            if own { // src/users.venra:161
+                venra_out7.raw("    <p class=\"hint all\">Change your own password from <a href=\"/profile#security\">Profile</a> so the current password can be verified.</p>\n")
+            }
+            venra_out7.raw("    <p class=\"alert wrong all\" data-error role=\"alert\"></p>\n    <div class=\"sheet-foot all\"><button class=\"primary\">Save changes</button><a href=\"/users\" class=\"plain\">Cancel</a></div>\n  </form>\n")
+        }
+        if may.reset { // src/users.venra:168
+            venra_out7.raw("  <form class=\"field boxed\" action=\"/api/users/")
+            venra_out7.part(user.id) // src/users.venra:169
+            venra_out7.raw("/reset-password\" method=\"post\">\n    <label for=\"password\">Reset password</label>\n    <div class=\"with-button\">\n      <input id=\"password\" name=\"password\" type=\"password\" class=\"input\" autocomplete=\"new-password\" placeholder=\"New password\" required>\n      <button class=\"button\">Reset password</button>\n    </div>\n    <p class=\"hint\">Resetting revokes all active sessions for this account.</p>\n    <p class=\"error\" data-error=\"password\" role=\"alert\"></p>\n    <p class=\"error\" data-error role=\"alert\"></p>\n    <p class=\"said\" data-notice role=\"status\"></p>\n  </form>\n")
+        }
+        venra_out7.raw("</section>\n")
+    }
+    venra_out.put(app.layout.shell(if may.edit { "Edit user" } else { "Reset password" }, "/users", "Changes reach this account at once, wherever it is signed in.", me, (move venra_out7).html())) // src/users.venra:135
+    (move venra_out).html()
+}
+
+priv fn role_choices(choices: [venra.RoleRow], held: Vec<str>) -> venra.Html { // src/users.venra:186
+    let venra_out = venra.Markup.new()
+    if choices.len > 0 { // src/users.venra:187
+        venra_out.raw("<fieldset class=\"field all\">\n  <legend>Roles</legend>\n  <div class=\"chips\">\n")
+        for role in choices { // src/users.venra:191
+            venra_out.raw("    <label class=\"option\">\n      <input type=\"checkbox\" name=\"roles[]\" value=\"")
+            venra_out.put(role.slug) // src/users.venra:193
+            venra_out.raw("\"")
+            venra_out.attribute("checked", held.contains(role.slug)) // src/users.venra:193
+            venra_out.raw(">\n      <span>")
+            venra_out.put(role.name) // src/users.venra:194
+            venra_out.raw(" <span class=\"mono\">")
+            venra_out.put(role.slug) // src/users.venra:194
+            venra_out.raw("</span></span>\n    </label>\n")
+        }
+        venra_out.raw("  </div>\n  <p class=\"error\" data-error=\"roles\" role=\"alert\"></p>\n</fieldset>\n")
+    }
+    (move venra_out).html()
+}

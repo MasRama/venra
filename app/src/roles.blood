@@ -1,0 +1,87 @@
+namespace app.roles
+
+priv const EDITING: str = "auth.roles-editing"
+
+/// What a role may do with one resource.
+priv struct Reach { label: str, actions: str, full: bool }
+
+/// A role in the directory.
+priv struct Entry { role: venra.RoleRow, reach: Vec<Reach>, members: i64, editing: str }
+
+/// The permissions of one resource.
+priv struct Group { resource: str, permissions: Vec<venra.PermissionRow> }
+
+priv fn declare(mut app: venra.App) {
+    app.begin("role-pages")
+    app.get("/roles", "list", .Permission { slug: "roles.view" })
+    app.get("/roles/new", "new", .Permission { slug: "roles.create" })
+    app.get("/roles/{id}", "edit", .Permission { slug: "roles.edit" })
+}
+
+/// Every permission, grouped by resource.
+priv fn groups() -> Vec<Group> needs { sql.Db } fails { sql.Error } {
+    let out: Vec<Group> = []
+    for p in venra.all_permissions()? {
+        if out.len() == 0 || out[out.len() - 1].resource != p.resource { out.push(Group { resource: p.resource.clone(), permissions: [] }) }
+        let at = out.len() - 1
+        out[at].permissions.push(p.clone())
+    }
+    out
+}
+
+priv fn reach(granted: Vec<str>, groups: [Group]) -> Vec<Reach> {
+    let out: Vec<Reach> = []
+    for group in groups {
+        let names = [app.words.phrase(p.action) for p in group.permissions if granted.contains(p.slug)]
+        if names.len() == 0 { continue }
+        out.push(Reach {
+            label: app.words.phrase(group.resource),
+            actions: std.text.join(names, ", "),
+            full: names.len() == group.permissions.len(),
+        })
+    }
+    out
+}
+
+priv fn show_list(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.viewer()?
+    let known = groups()?
+    let granted = venra.permissions_by_role()?
+    let members = venra.members_by_role()?
+    let entries: Vec<Entry> = []
+    for role in venra.all_roles()? {
+        entries.push(Entry {
+            role: role.clone(),
+            reach: reach(granted.get_cloned_str(role.id) ?? [], known),
+            members: members.get_cloned_str(role.id) ?? 0,
+            editing: venra.others_editing(EDITING, role.id, me.id),
+        })
+    }
+    venra.page(list(me, entries))
+}
+
+priv fn show_role(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.viewer()?
+    let id = c.param(0)
+    let .Some(role) = venra.role_by_id(id)? else { fail venra.missing("Role not found") }
+    if role.slug == venra.ADMIN_ROLE { fail venra.refusal(403, "PROTECTED_ROLE", "Cannot edit the admin role") }
+    let granted = venra.permissions_by_role()?.get_cloned_str(id) ?? []
+    venra.page(edit(me, role, granted, groups()?, venra.others_editing(EDITING, id, me.id)))
+}
+
+/// The pages for roles. `venra.Auth` holds the roles themselves and their API.
+pub layer RolePages: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "role-pages" { return venra.Feature.handle(mut c)? }
+        match c.route {
+            "list" => show_list(c)?,
+            "new" => venra.page(create(c.viewer()?, groups()?)),
+            _ => show_role(c)?,
+        }
+    }
+    ..
+}

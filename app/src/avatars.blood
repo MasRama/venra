@@ -1,4 +1,4 @@
-namespace app
+namespace app.users
 
 priv const MAX_AVATAR: u64 = 5_242_880
 priv const AVATAR_PATH: str = "/api/assets/avatar/"

@@ -1,0 +1,157 @@
+@view home(signed_in: bool)
+@wrap app.layout.document("A web framework for Blood")
+{{ app.layout.plain_header() }}
+<main class="home">
+  <div>
+    <h1>A web framework for Blood<em>.</em></h1>
+    <p>Accounts, roles, live updates and SQLite in one program. This is the example application.</p>
+    <div class="home-actions">
+      @if signed_in
+      <a href="/dashboard">Open the dashboard</a>
+      @else
+      <a href="/sign-in">Sign in</a>
+      <a href="/register">Create an account</a>
+      @end
+    </div>
+  </div>
+  <pre class="sample" tabindex="0" aria-label="How a feature declares its routes">app.permission(<b>"notes"</b>, <b>"view"</b>, <b>"View Notes"</b>)
+app.get(<b>"/api/notes"</b>, <b>"list"</b>,
+    .Permission { slug: <b>"notes.view"</b> })
+app.post(<b>"/api/notes"</b>, <b>"create"</b>,
+    .Permission { slug: <b>"notes.manage"</b> })
+app.topic(<b>"notes.changed"</b>,
+    .Some(.Permission { slug: <b>"notes.view"</b> }))</pre>
+</main>
+@end
+@end
+
+{{-- A password with a button that shows it. `matches` names the field it has to equal. --}}
+@view secret(name: str, label: str, autocomplete: str, matches: Option<str> = .None)
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <div class="secret-field">
+    <input id="{{ name }}" name="{{ name }}" type="password" class="input" autocomplete="{{ autocomplete }}" required data-match?="{{ matches }}">
+    <button type="button" data-press="show" aria-pressed="false" aria-label="Show {{ label }}">Show</button>
+  </div>
+  <p class="error" data-error="{{ name }}" role="alert"></p>
+</div>
+@end
+
+@view sign_in(next: str)
+@wrap app.layout.auth("Sign in", "Welcome", "back.", "")
+<form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
+  <p class="alert" data-notice role="status"></p>
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
+    <p class="error" data-error="email" role="alert"></p>
+  </div>
+  {{ secret("password", "Password", "current-password") }}
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Sign in</button>
+</form>
+<p class="auth-other">New to Venra? <a href="/register?next={{ next }}">Create an account</a></p>
+@end
+@end
+
+@view code(next: str)
+@wrap app.layout.auth("Enter your code", "Confirm it's", "you.", "Open your authenticator app and enter the 6-digit code for this account.")
+<form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
+  <div class="field">
+    <label for="code">Authentication code</label>
+    <input id="code" name="code" class="input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" spellcheck="false" required autofocus>
+    <p class="error" data-error="code" role="alert"></p>
+  </div>
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Verify and sign in</button>
+</form>
+<p><a class="auth-quiet" href="/sign-in?step=recovery&amp;next={{ next }}">Use a recovery code</a></p>
+<p class="auth-other">Not you? <a href="/sign-in?next={{ next }}">Sign in with a different account</a></p>
+@end
+@end
+
+@view recovery(next: str)
+@wrap app.layout.auth("Enter a recovery code", "Confirm it's", "you.", "Enter one of the recovery codes you saved when you turned on two-factor authentication.")
+<form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
+  <div class="field">
+    <label for="recovery_code">Recovery code</label>
+    <input id="recovery_code" name="recovery_code" class="input code" autocomplete="off" maxlength="32" placeholder="xxxxx-xxxxx" spellcheck="false" required autofocus>
+    <p class="error" data-error="recovery_code" role="alert"></p>
+  </div>
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Verify and sign in</button>
+</form>
+<p><a class="auth-quiet" href="/sign-in?step=code&amp;next={{ next }}">Use your authenticator app instead</a></p>
+<p class="auth-other">Not you? <a href="/sign-in?next={{ next }}">Sign in with a different account</a></p>
+@end
+@end
+
+@view register(next: str)
+@wrap app.layout.auth("Create an account", "Create your", "account.", "")
+<form action="/api/auth/register" method="post" data-then="{{ next }}">
+  <div class="field">
+    <label for="name">Name</label>
+    <input id="name" name="name" class="input" autocomplete="name" placeholder="Your full name" required autofocus>
+    <p class="error" data-error="name" role="alert"></p>
+  </div>
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required>
+    <p class="error" data-error="email" role="alert"></p>
+  </div>
+  {{ secret("password", "Password", "new-password") }}
+  {{ secret("password_again", "Confirm password", "new-password", .Some("password")) }}
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Create account</button>
+</form>
+<p class="auth-other">Already have an account? <a href="/sign-in?next={{ next }}">Sign in</a></p>
+@end
+@end
+
+@view new_password(next: str)
+@wrap app.layout.auth("Change your password", "Change your", "password.", "Your password is temporary. Choose your own before you continue.")
+<form action="/api/auth/change-password" method="post" data-then="{{ next }}">
+  {{ secret("current_password", "Current password", "current-password") }}
+  {{ secret("new_password", "New password", "new-password") }}
+  {{ secret("password_again", "Confirm new password", "new-password", .Some("new_password")) }}
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Update password</button>
+</form>
+<form class="after" action="/api/auth/logout" method="post" data-then="/sign-in"><button class="auth-quiet">Sign out instead</button></form>
+@end
+@end
+
+@view dashboard(me: venra.Viewer)
+@wrap app.layout.shell("Dashboard", "/dashboard", "Manage your account details and security from here.", me)
+@slot heading
+Hi, <em>{{ me.name.split(" ")[0] }}.</em>
+@end
+<div class="dash">
+  <section class="account" aria-labelledby="account-name">
+    <div class="window-bar"><span>account / session</span><span class="live">active</span></div>
+    <div class="identity">
+      <div class="portrait">{{ app.layout.face(me.name, me.avatar) }}</div>
+      <div>
+        <h2 id="account-name">{{ me.name }}</h2>
+        <p>{{ me.email }}</p>
+      </div>
+    </div>
+    <dl class="facts">
+      <div><dt>Session</dt><dd class="live">Signed in</dd></div>
+      <div><dt>Role</dt><dd>{{ if me.admin { "Administrator" } else { "Member" } }}</dd></div>
+    </dl>
+  </section>
+  <section class="shortcuts" aria-labelledby="shortcuts-title">
+    <h2 id="shortcuts-title">Account</h2>
+    <a href="/profile">
+      <span aria-hidden="true">Aa</span>
+      <span><strong>Edit profile</strong><small>Update your name, email, and avatar.</small></span>
+    </a>
+    <a href="/profile#security">
+      <span aria-hidden="true">•••</span>
+      <span><strong>Change password</strong><small>Rotate your credentials and keep the account secure.</small></span>
+    </a>
+  </section>
+</div>
+@end
+@end

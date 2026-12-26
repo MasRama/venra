@@ -1,0 +1,66 @@
+namespace app.pages
+
+test "each page opens for those who may see it, and sends the others away" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Open),
+        app.users.Users,
+        app.activity.ActivityLog,
+        app.roles.RolePages,
+        app.security.Security,
+        Pages,
+    } {
+        venra.try_out()?
+        for path in ["/", "/sign-in", "/sign-in?step=code", "/sign-in?step=recovery", "/register"] { assert venra.visitor().get(path)?.status == 200 }
+        for path in ["/dashboard", "/profile", "/security", "/users", "/roles", "/activity"] { assert venra.visitor().get(path)?.status == 303 }
+
+        let member = venra.account_with("Budi", [])?
+        for path in ["/dashboard", "/profile", "/security", "/security?step=setup"] { assert member.get(path)?.status == 200 }
+        for path in ["/users", "/users/new", "/roles", "/roles/new", "/activity"] { assert member.get(path)?.status == 403 }
+        assert member.get("/sign-in")?.status == 303
+        assert !member.get("/dashboard")?.body_text()?.contains("href=\"/users\"")
+
+        let admin = venra.administrator()?
+        for path in ["/users", "/users/new", "/roles", "/roles/new", "/activity", "/users/${member.id}"] { assert admin.get(path)?.status == 200 }
+        assert admin.get("/users/nobody")?.status == 404
+    }
+}
+
+test "pages offer only what the account may do, and show names as text" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        app.users.Users,
+        app.activity.ActivityLog,
+        app.roles.RolePages,
+        app.security.Security,
+        Pages,
+    } {
+        venra.try_out()?
+        let admin = venra.administrator()?
+        let member = venra.account_with("<b>Sari</b>", [])?
+        let reader = venra.account_with("Rudi", ["users.view"])?
+        let editor = venra.account_with("Tono", ["users.view", "users.edit"])?
+
+        let seen = reader.get("/users")?.body_text()?
+        assert seen.contains("&lt;b&gt;Sari&lt;/b&gt;")
+        assert !seen.contains("<b>Sari</b>")
+        assert !seen.contains("href=\"/users/${member.id}\"")
+        assert reader.get("/users/${member.id}")?.status == 403
+
+        assert editor.get("/users")?.body_text()?.contains("href=\"/users/${member.id}\"")
+        assert !editor.get("/users")?.body_text()?.contains("href=\"/users/${admin.id}\"")
+        assert editor.get("/users/${admin.id}")?.status == 403
+        // Without the right to assign roles, the form does not offer them.
+        assert !editor.get("/users/${member.id}")?.body_text()?.contains("roles[]")
+        assert admin.get("/users/${member.id}")?.body_text()?.contains("roles[]")
+    }
+}

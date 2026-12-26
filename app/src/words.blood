@@ -1,0 +1,58 @@
+namespace app.words
+
+/// The first letters of the first two words of a name.
+pub fn initials(name: str) -> str {
+    let out: str = ""
+    let words: u64 = 0
+    for word in name.split(" ") {
+        if word.len() == 0 || words == 2 { continue }
+        words = words + 1
+        for c in word.chars() {
+            std.text.push_scalar(mut out, c)
+            break
+        }
+    }
+    std.text.upper(out)
+}
+
+/// The first two letters of a name.
+pub fn short(name: str) -> str {
+    let out: str = ""
+    let letters: u64 = 0
+    for c in name.chars() {
+        if letters < 2 { std.text.push_scalar(mut out, c) }
+        letters = letters + 1
+    }
+    std.text.upper(out)
+}
+
+/// A slug such as `reset-password` as words: `Reset password`.
+pub fn phrase(slug: str) -> str {
+    let text = std.text.replace(std.text.replace(std.text.replace(slug, "-", " "), "_", " "), ".", " ")
+    if text.len() == 0 { return text }
+    let first: str = text[0..1].clone()
+    let rest: str = text[1..].clone()
+    "${std.text.ascii_upper_str(first)}$rest"
+}
+
+/// A number with its noun, such as `1 role` or `3 roles`.
+pub fn count(n: i64, one: str, many: str) -> str { if n == 1 { "1 $one" } else { "$n $many" } }
+
+/// `text` as part of an address.
+pub fn in_address(text: str) -> str {
+    let out: str = ""
+    std.enc.push_percent(mut out, text, .Component)
+    out
+}
+
+/// `rolesAssigned` as `roles assigned`.
+pub fn apart(name: str) -> str {
+    let out: str = ""
+    for c in name.chars() {
+        if c >= 65 && c <= 90 {
+            out.push(" ")
+            std.text.push_scalar(mut out, c + 32)
+        } else { std.text.push_scalar(mut out, c) }
+    }
+    out
+}

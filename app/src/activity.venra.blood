@@ -1,0 +1,90 @@
+// Made by `venra views` from src/activity.venra. Change that file, not this one.
+namespace app.activity
+
+priv fn feed(me: venra.Viewer, days: [Day], total: i64, wanted: Wanted, known: [venra.ActivityType], number: i64, last: i64, query: str) -> venra.Html { // src/activity.venra:1
+    let venra_out = venra.Markup.new()
+    let venra_out2 = venra.Markup.new()
+    let venra_out1 = venra.Markup.new()
+    {
+        {
+            venra_out2.raw("<span class=\"total live\" id=\"total\" data-live=\"activity.recorded\">")
+            venra_out2.put(app.words.count(total, "event", "events")) // src/activity.venra:4
+            venra_out2.raw("</span>\n")
+        }
+        venra_out1.raw("<form class=\"filters\" action=\"/activity\" aria-label=\"Filter activity\">\n  <label>\n    Action\n    <input name=\"action\" list=\"actions\" value=\"")
+        venra_out1.put(wanted.action) // src/activity.venra:9
+        venra_out1.raw("\" maxlength=\"120\" placeholder=\"Any action\" autocomplete=\"off\">\n  </label>\n  <label>\n    Actor ID\n    <input name=\"actorId\" value=\"")
+        venra_out1.put(wanted.actor) // src/activity.venra:13
+        venra_out1.raw("\" maxlength=\"120\" placeholder=\"Anyone\" autocomplete=\"off\">\n  </label>\n  <label>From <input name=\"from\" type=\"date\" value=\"")
+        venra_out1.put(wanted.since) // src/activity.venra:15
+        venra_out1.raw("\"></label>\n  <label>To <input name=\"to\" type=\"date\" value=\"")
+        venra_out1.put(wanted.until) // src/activity.venra:16
+        venra_out1.raw("\"></label>\n  <div>\n")
+        if is_filtered(wanted) { // src/activity.venra:18
+            venra_out1.raw("    <a class=\"plain\" href=\"/activity\">Clear</a>\n")
+        }
+        venra_out1.raw("    <button class=\"search-submit\">Filter</button>\n  </div>\n  <datalist id=\"actions\">\n")
+        for a in known { // src/activity.venra:24
+            venra_out1.raw("    <option value=\"")
+            venra_out1.put(a.action) // src/activity.venra:25
+            venra_out1.raw("\">")
+            venra_out1.put(a.label) // src/activity.venra:25
+            venra_out1.raw("</option>\n")
+        }
+        venra_out1.raw("  </datalist>\n</form>\n\n<section class=\"window\" id=\"feed\"")
+        venra_out1.attribute("data-live", venra.when(number == 1, "activity.recorded")) // src/activity.venra:30
+        venra_out1.raw(" aria-labelledby=\"feed-title\">\n  <div class=\"window-bar\">\n    <h2 id=\"feed-title\">Event log</h2>\n    <span class=\"count\">Page ")
+        venra_out1.put(number) // src/activity.venra:33
+        venra_out1.raw(" / ")
+        venra_out1.put(last) // src/activity.venra:33
+        venra_out1.raw("</span>\n  </div>\n")
+        if days.len == 0 { // src/activity.venra:35
+            venra_out1.raw("  <p class=\"empty\"><strong>No activity found</strong>")
+            venra_out1.put(if is_filtered(wanted) { "Try widening the filters." } else { "Events will appear here after sign-ins or admin changes." }) // src/activity.venra:36
+            venra_out1.raw("</p>\n")
+        } else {
+            venra_out1.raw("  <div class=\"feed\">\n")
+            for day in days { // src/activity.venra:39
+                venra_out1.raw("    <h3>")
+                venra_out1.put(day.label) // src/activity.venra:40
+                venra_out1.raw("</h3>\n    <ol>\n")
+                for e in day.lines { // src/activity.venra:42
+                    venra_out1.raw("      <li class=\"event ")
+                    venra_out1.put(e.kind) // src/activity.venra:43
+                    venra_out1.raw("\">\n        <div>\n          <h4>")
+                    venra_out1.put(e.label) // src/activity.venra:45
+                    venra_out1.raw(" ")
+                    venra_out1.put(venra.clock(e.at)) // src/activity.venra:45
+                    venra_out1.raw("</h4>\n          <p>\n            <b>")
+                    venra_out1.put(e.subject) // src/activity.venra:47
+                    venra_out1.raw("</b>\n")
+                    if e.actor is .Some(id) { // src/activity.venra:48
+                        venra_out1.raw("            · by <code>")
+                        venra_out1.put(id) // src/activity.venra:49
+                        venra_out1.raw("</code>\n")
+                    }
+                    venra_out1.raw("          </p>\n")
+                    if e.facts.len() > 0 { // src/activity.venra:52
+                        venra_out1.raw("          <dl>\n")
+                        for fact in e.facts { // src/activity.venra:54
+                            venra_out1.raw("            <div><dt>")
+                            venra_out1.put(fact.0) // src/activity.venra:55
+                            venra_out1.raw("</dt><dd>")
+                            venra_out1.put(fact.1) // src/activity.venra:55
+                            venra_out1.raw("</dd></div>\n")
+                        }
+                        venra_out1.raw("          </dl>\n")
+                    }
+                    venra_out1.raw("        </div>\n      </li>\n")
+                }
+                venra_out1.raw("    </ol>\n")
+            }
+            venra_out1.raw("  </div>\n")
+        }
+        venra_out1.raw("  ")
+        venra_out1.put(app.layout.pager("/activity", query, number, last)) // src/activity.venra:66
+        venra_out1.raw("\n</section>\n")
+    }
+    venra_out.put(app.layout.shell("Activity", "/activity", "Sign-ins and admin changes in this app. Sensitive request data is never stored here.", me, (move venra_out1).html(), actions: (move venra_out2).html())) // src/activity.venra:2
+    (move venra_out).html()
+}
