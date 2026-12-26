@@ -1,10 +1,10 @@
 // Made by `venra views` from src/users.venra. Change that file, not this one.
 namespace app.users
 
-priv fn list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: venra.Html) -> venra.Html { // src/users.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out2 = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+priv fn list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: view.Html) -> view.Html { // src/users.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out2 = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         {
             if me.may("users.create") { // src/users.venra:4
@@ -43,8 +43,8 @@ priv fn list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit:
     (move venra_out).html()
 }
 
-priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/users.venra:48
-    let venra_out = venra.Markup.new()
+priv fn row(me: venra.Viewer, entry: Entry) -> view.Html { // src/users.venra:48
+    let venra_out = view.Markup.new()
     let user = entry.account // src/users.venra:49
     let may = reach(me, user.id, entry.roles.any({ r => r.slug == venra.ADMIN_ROLE })) // src/users.venra:50
     venra_out.raw("<tr id=\"user-")
@@ -65,7 +65,7 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/users.venra:4
     let venra_none5 = true
     for role in entry.roles { // src/users.venra:66
         venra_out.raw("      <span class=\"chip ")
-        venra_out.put(venra.when(role.slug == venra.ADMIN_ROLE, "admin")) // src/users.venra:67
+        venra_out.put(view.when(role.slug == venra.ADMIN_ROLE, "admin")) // src/users.venra:67
         venra_out.raw("\">")
         venra_out.put(role.name) // src/users.venra:67
         venra_out.raw("</span>\n")
@@ -100,8 +100,8 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/users.venra:4
     (move venra_out).html()
 }
 
-priv fn badge(user: venra.Account) -> venra.Html { // src/users.venra:90
-    let venra_out = venra.Markup.new()
+priv fn badge(user: venra.Account) -> view.Html { // src/users.venra:90
+    let venra_out = view.Markup.new()
     venra_out.raw("<span class=\"badge\" aria-hidden=\"true\">\n")
     if user.avatar is .Some(url) { // src/users.venra:92
         venra_out.raw("  <img src=\"")
@@ -116,9 +116,9 @@ priv fn badge(user: venra.Account) -> venra.Html { // src/users.venra:90
     (move venra_out).html()
 }
 
-priv fn create(me: venra.Viewer, choices: [venra.RoleRow]) -> venra.Html { // src/users.venra:100
-    let venra_out = venra.Markup.new()
-    let venra_out6 = venra.Markup.new()
+priv fn create(me: venra.Viewer, choices: [venra.RoleRow]) -> view.Html { // src/users.venra:100
+    let venra_out = view.Markup.new()
+    let venra_out6 = view.Markup.new()
     {
         venra_out6.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">+</span>\n    <div><h2 id=\"form-title\">Create user</h2></div>\n    <a href=\"/users\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  <form class=\"fields\" action=\"/api/users\" method=\"post\" data-then=\"/users\">\n    <div class=\"field\">\n      <label for=\"name\">Name</label>\n      <input id=\"name\" name=\"name\" class=\"input\" autocomplete=\"off\" required autofocus>\n      <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n    </div>\n    <div class=\"field\">\n      <label for=\"email\">Email</label>\n      <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" autocomplete=\"off\" required>\n      <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n    </div>\n    <div class=\"field\">\n      <label for=\"password\">Password</label>\n      <input id=\"password\" name=\"password\" type=\"password\" class=\"input\" autocomplete=\"new-password\" required>\n      <p class=\"hint\">Required; use at least 8 characters.</p>\n      <p class=\"error\" data-error=\"password\" role=\"alert\"></p>\n    </div>\n    ")
         venra_out6.put(role_choices(choices, [])) // src/users.venra:125
@@ -128,10 +128,10 @@ priv fn create(me: venra.Viewer, choices: [venra.RoleRow]) -> venra.Html { // sr
     (move venra_out).html()
 }
 
-priv fn edit(me: venra.Viewer, user: venra.Account, may: Reach, choices: [venra.RoleRow], held: Vec<str>, editing: str) -> venra.Html { // src/users.venra:133
-    let venra_out = venra.Markup.new()
+priv fn edit(me: venra.Viewer, user: venra.Account, may: Reach, choices: [venra.RoleRow], held: Vec<str>, editing: str) -> view.Html { // src/users.venra:133
+    let venra_out = view.Markup.new()
     let own = me.id == user.id // src/users.venra:134
-    let venra_out7 = venra.Markup.new()
+    let venra_out7 = view.Markup.new()
     {
         venra_out7.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">")
         venra_out7.put(app.words.short(user.name)) // src/users.venra:138
@@ -178,8 +178,8 @@ priv fn edit(me: venra.Viewer, user: venra.Account, may: Reach, choices: [venra.
     (move venra_out).html()
 }
 
-priv fn role_choices(choices: [venra.RoleRow], held: Vec<str>) -> venra.Html { // src/users.venra:186
-    let venra_out = venra.Markup.new()
+priv fn role_choices(choices: [venra.RoleRow], held: Vec<str>) -> view.Html { // src/users.venra:186
+    let venra_out = view.Markup.new()
     if choices.len > 0 { // src/users.venra:187
         venra_out.raw("<fieldset class=\"field all\">\n  <legend>Roles</legend>\n  <div class=\"chips\">\n")
         for role in choices { // src/users.venra:191

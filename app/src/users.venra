@@ -1,4 +1,4 @@
-@view list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: venra.Html)
+@view list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: view.Html)
 @wrap app.layout.shell("Users", "/users", "Search accounts, manage access, and keep user records current.", me)
 @slot actions
 @if me.may("users.create")
@@ -64,7 +64,7 @@
   <td>
     <div class="chips">
       @for role in entry.roles
-      <span class="chip {{ venra.when(role.slug == venra.ADMIN_ROLE, "admin") }}">{{ role.name }}</span>
+      <span class="chip {{ view.when(role.slug == venra.ADMIN_ROLE, "admin") }}">{{ role.name }}</span>
       @empty
       <span class="muted">No roles</span>
       @end

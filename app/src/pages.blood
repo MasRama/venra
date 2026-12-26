@@ -42,6 +42,6 @@ pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
             _ => venra.page(dashboard(c.viewer()?)),
         }
     }
-    fn problem(status: u16, message: str) -> Option<venra.Html> { .Some(app.layout.missing_page(status.to_u64(), message)) }
+    fn problem(status: u16, message: str) -> Option<view.Html> { .Some(app.layout.missing_page(status.to_u64(), message)) }
     ..
 }

@@ -32,6 +32,7 @@ priv const APP_PACKAGE: str = r##"Package {
             caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
             allow_ffi: true
         }
+        Dep { name: "view", source: .Git { url: "{{url}}", {{pin}}, path: "pkg/view" }, caps: [] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "sql", source: .Blood, caps: [.Clock] }
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }

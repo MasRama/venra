@@ -61,7 +61,7 @@ Every tag must close in the block that opened it. `venra views` refuses a `<div>
 A layout receives the HTML inside `@wrap` as its last argument. For more places, name them after `with`:
 
 ```html
-@pub view shell(title: str, body: venra.Html) with actions
+@pub view shell(title: str, body: view.Html) with actions
 <header>
   <h1>{{ title }}</h1>
   @if !slots.actions.is_empty()
@@ -90,15 +90,15 @@ A slot may stay empty. A name the layout does not have stops the build.
 | `{{ note.title }}` | Any Blood expression: text, a number, an `Option` or another view |
 | `disabled?="{{ locked }}"` | The attribute is there only when the condition holds |
 | `title?="{{ note.hint }}"` | For an `Option`: the attribute is left out when there is no value |
-| `{{ venra.when(done, "done") }}` | The text when the condition holds, otherwise nothing. Fits in `class` and in `name?=` |
-| `{{ venra.moment(note.created_at) }}` | Milliseconds as a `<time>`, shown in the visitor's time zone and language |
-| `{{ venra.day(ms) }}`, `{{ venra.clock(ms) }}`, `{{ venra.ago(ms) }}` | The same with the day only, the time only, or how long ago it was |
-| `{{ venra.qr(text) }}` | A QR code as SVG, for up to 412 bytes. `venra.qr_image(text)` gives an address for `<img src>` |
+| `{{ view.when(done, "done") }}` | The text when the condition holds, otherwise nothing. Fits in `class` and in `name?=` |
+| `{{ view.moment(note.created_at) }}` | Milliseconds as a `<time>`, shown in the visitor's time zone and language |
+| `{{ view.day(ms) }}`, `{{ view.clock(ms) }}`, `{{ view.ago(ms) }}` | The same with the day only, the time only, or how long ago it was |
+| `{{ view.qr(text) }}` | A QR code as SVG, for up to 412 bytes. `view.qr_image(text)` gives an address for `<img src>` |
 | `{{-- note --}}` | A note that visitors do not see |
 
 Call another view as a value: `{{ row(note) }}`. An `Option` without a value shows nothing.
 
-To show your own type, implement `venra.Shown` for it.
+To show your own type, implement `view.Shown` for it.
 
 ## States
 
@@ -119,7 +119,7 @@ Every `{{ }}` inside that element that names the state follows it, in text and i
 <section>
   <input type="search" bind="{{ find }}" aria-label="Find a city">
   @for city in cities
-  <p hidden?="{{ !venra.finds(city.name, find) }}">{{ city.name }}</p>
+  <p hidden?="{{ !view.finds(city.name, find) }}">{{ city.name }}</p>
   @end
 </section>
 ```
@@ -136,7 +136,7 @@ A value that follows a state can use:
 
 - `!`, `&&`, `||`, `==`, `!=`, `<`, `>`, `<=`, `>=`, `+`, `-`, `*` and `if a { b } else { c }`;
 - text such as `"$count left"`, and `.contains`, `.starts_with`, `.ends_with`, `.trim` and `.len` on text;
-- `venra.when(open, "open")` and `venra.finds(text, wanted)`, which ignores case;
+- `view.when(open, "open")` and `view.finds(text, wanted)`, which ignores case;
 - names and fields of the server, such as `city.name`. For anything else, name the value with `@let` above `@state`.
 
 `@if`, `@for` and the other directives run on the server and cannot follow a state. Use `hidden?=`. What is hidden is still in the page, so leave out with `@if` what a visitor may not see.
@@ -152,7 +152,7 @@ A state survives updates of its [live part](#live-parts), and starts anew only w
 - Later in an address, such as `/notes/{{ id }}`, the value is percent-encoded, so it stays one part of the address.
 - In `<script>`, `<style>`, `style`, `srcdoc`, `onclick` and the like, comments and unquoted attributes, a value does not compile. Put it in a `data-` attribute and read it from there.
 
-`venra.trusted_html(text)` shows HTML as it is. Never pass it anything a visitor wrote. For an address that came from a query, `venra.local_path` returns `/` unless it leads to a path in this application.
+`view.trusted_html(text)` shows HTML as it is. Never pass it anything a visitor wrote. For an address that came from a query, `venra.local_path` returns `/` unless it leads to a path in this application.
 
 ## Pages
 

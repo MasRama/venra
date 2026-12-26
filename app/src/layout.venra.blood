@@ -1,20 +1,20 @@
 // Made by `venra views` from src/layout.venra. Change that file, not this one.
 namespace app.layout
 
-priv fn logo() -> venra.Html { // src/layout.venra:1
-    let venra_out = venra.Markup.new()
+priv fn logo() -> view.Html { // src/layout.venra:1
+    let venra_out = view.Markup.new()
     venra_out.raw("<svg class=\"logo\" viewBox=\"0 0 569 160\" aria-hidden=\"true\">\n  <path class=\"logo-right\" d=\"M174 2H118C118 58 109 92 89 121C96 134 106 146 118 156C154 138 174 98 174 46Z\" />\n  <path d=\"M2 2H58C58 68 70 114 110 158C46 150 2 108 2 46Z\" />\n  <path d=\"M234.8 119.8 209.5 40.2H232.8L248.7 101.5H249.4L265.7 40.2H287.8L262.5 119.8ZM323.7 122Q312.9 122 305.4 118.8Q297.9 115.6 293.2 110Q288.5 104.4 286.4 97.1Q284.2 89.8 284.2 81.4Q284.2 72.8 286.4 65Q288.6 57.2 293.2 51.1Q297.7 45 305 41.5Q312.3 38 322.2 38Q332 38 339.2 41.5Q346.3 44.9 350.6 50.9Q354.9 57 356.4 65.1Q357.8 73.2 356.4 83L305.5 83.7Q305.9 94 310 99.3Q314.6 105.4 323.8 105.4Q328.1 105.4 330.9 104.3Q333.7 103.1 335.4 101.1Q337.2 99 337.9 96.3Q338.5 93.6 338.4 90.4L358.4 91.6Q358.7 96.9 357.1 102.3Q355.5 107.7 351.5 112.1Q347.5 116.5 340.6 119.2Q333.7 122 323.7 122ZM306.1 71.3 336.9 70.8Q336.7 68.1 336.1 65.8Q334.8 60.8 331.3 58.2Q327.9 55.5 322.2 55.5Q316.1 55.5 312.4 58.6Q308.7 61.7 307 67.3Q306.4 69.2 306.1 71.3ZM364.1 119.8V76.5L364.1 40.2H382.9L382.3 73.9H383.6Q384.5 61.7 387.6 53.8Q390.7 45.9 396.5 42Q402.2 38 410.9 38Q424 38 430.5 46.9Q437.1 55.8 437.1 73.6V119.8H415.2V76.1Q415.2 66.5 412.3 61.8Q409.5 57.1 403.3 57.1Q398 57.1 394.2 60.8Q390.3 64.4 388.2 72.3Q386 80.2 386 93.1V119.8ZM444.7 119.8V77.9L444.7 40.2H463.8L463.2 73.2H464.5Q465.4 60.3 468.1 52.7Q470.8 45.1 475 41.7Q479.2 38.4 484.5 38.4Q487.1 38.4 490 39.1Q492.8 39.8 495.5 41.3L494.4 65.4Q491.3 63.7 488.3 62.8Q485.3 62 482.6 62Q477.5 62 473.9 65.2Q470.3 68.3 468.4 74.5Q466.5 80.7 466.5 89.5V119.8ZM517.7 122Q511.5 122 506.1 119.8Q500.7 117.6 497.3 112.8Q493.9 108.1 493.9 100.3Q493.9 93 496.7 88.3Q499.5 83.7 504.4 81Q509.2 78.3 515 76.7Q520.8 75.2 526.7 74.2Q534.7 72.6 538.7 71.8Q542.8 71 544.1 69.7Q545.5 68.4 545.5 66.1Q545.5 61 541.9 58.3Q538.2 55.6 532.3 55.6Q528.8 55.6 525.2 56.9Q521.5 58.2 519.2 61.6Q516.8 64.9 516.8 70.8L497.2 69.2Q497.2 60 500.4 54.1Q503.5 48.1 508.8 44.6Q514.1 41.1 520.5 39.6Q526.8 38 533.1 38Q544.3 38 551.8 42.2Q559.3 46.4 563.1 54.4Q566.9 62.5 566.9 74.2V88.6Q566.9 93.7 566.9 99Q566.9 104.2 567 109.4Q567 114.7 567 119.8H547.8Q547.9 114.1 548.1 108.1Q548.2 102.2 548.2 95.9H547.3Q546.6 103 542.6 108.9Q538.7 114.8 532.3 118.4Q525.9 122 517.7 122ZM526.2 105.7Q529.3 105.7 532.7 104.4Q536.1 103.1 539 100.5Q541.9 97.8 543.7 93.5Q545.5 89.2 545.5 83V81.9Q545.3 82 545.2 82Q542.2 83.3 538.4 83.9Q534.6 84.6 530.6 85.4Q526.7 86.1 523.3 87.4Q520 88.6 518 90.8Q515.9 93 515.9 96.8Q515.9 101 518.8 103.4Q521.7 105.7 526.2 105.7Z\" />\n</svg>\n")
     (move venra_out).html()
 }
 
-priv fn theme_button() -> venra.Html { // src/layout.venra:9
-    let venra_out = venra.Markup.new()
+priv fn theme_button() -> view.Html { // src/layout.venra:9
+    let venra_out = view.Markup.new()
     venra_out.raw("<button type=\"button\" class=\"theme\" data-press=\"theme\" aria-label=\"Switch between light and dark\">\n  <svg class=\"sun\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12Zm0 4a1 1 0 0 1-1-1v-1a1 1 0 1 1 2 0v1a1 1 0 0 1-1 1Zm0-19a1 1 0 0 1-1-1V1a1 1 0 1 1 2 0v1a1 1 0 0 1-1 1ZM3 13H2a1 1 0 1 1 0-2h1a1 1 0 1 1 0 2Zm19 0h-1a1 1 0 1 1 0-2h1a1 1 0 1 1 0 2Z\"/></svg>\n  <svg class=\"moon\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path fill=\"currentColor\" d=\"M21 14.2A8.5 8.5 0 0 1 9.8 3a8.5 8.5 0 1 0 11.2 11.2Z\"/></svg>\n</button>\n")
     (move venra_out).html()
 }
 
-pub fn document(title: str, body: venra.Html) -> venra.Html { // src/layout.venra:17
-    let venra_out = venra.Markup.new()
+pub fn document(title: str, body: view.Html) -> view.Html { // src/layout.venra:17
+    let venra_out = view.Markup.new()
     venra_out.raw("<!doctype html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\">\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n  <title>")
     venra_out.put(title) // src/layout.venra:23
     venra_out.raw(" - Venra</title>\n  <meta name=\"description\" content=\"The example application for Venra, a web framework in Blood.\">\n  <link rel=\"icon\" href=\"/venra.svg\" type=\"image/svg+xml\">\n  <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">\n  <link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>\n  <link rel=\"stylesheet\" href=\"https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&amp;family=Manrope:wght@400;500;600;700;800&amp;family=Plus+Jakarta+Sans:wght@700;800&amp;display=swap\">\n  <link rel=\"stylesheet\" href=\"/app.css\">\n  <script src=\"/app.js\"></script>\n  <script src=\"/venra.js\" type=\"module\"></script>\n</head>\n<body>\n")
@@ -23,10 +23,10 @@ pub fn document(title: str, body: venra.Html) -> venra.Html { // src/layout.venr
     (move venra_out).html()
 }
 
-pub struct ShellSlots { pub heading: venra.Html = venra.no_html(), pub actions: venra.Html = venra.no_html() } // src/layout.venra:40
-pub fn shell(title: str, place: str, lede: str, me: venra.Viewer, body: venra.Html, slots: ShellSlots = ShellSlots {}) -> venra.Html { // src/layout.venra:40
-    let venra_out = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+pub struct ShellSlots { pub heading: view.Html = view.no_html(), pub actions: view.Html = view.no_html() } // src/layout.venra:40
+pub fn shell(title: str, place: str, lede: str, me: venra.Viewer, body: view.Html, slots: ShellSlots = ShellSlots {}) -> view.Html { // src/layout.venra:40
+    let venra_out = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         venra_out1.raw("<header class=\"header\">\n  <div class=\"header-frame\">\n    <a href=\"/\" aria-label=\"Venra home\">")
         venra_out1.put(logo()) // src/layout.venra:44
@@ -82,20 +82,20 @@ pub fn shell(title: str, place: str, lede: str, me: venra.Viewer, body: venra.Ht
     (move venra_out).html()
 }
 
-priv fn link(path: str, label: str, place: str) -> venra.Html { // src/layout.venra:90
-    let venra_out = venra.Markup.new()
+priv fn link(path: str, label: str, place: str) -> view.Html { // src/layout.venra:90
+    let venra_out = view.Markup.new()
     venra_out.raw("<a href=\"")
     venra_out.link(path) // src/layout.venra:91
     venra_out.raw("\" class=\"header-link\"")
-    venra_out.attribute("aria-current", venra.when(path == place, "page")) // src/layout.venra:91
+    venra_out.attribute("aria-current", view.when(path == place, "page")) // src/layout.venra:91
     venra_out.raw(">")
     venra_out.put(label) // src/layout.venra:91
     venra_out.raw("</a>\n")
     (move venra_out).html()
 }
 
-pub fn face(name: str, avatar: Option<str>) -> venra.Html { // src/layout.venra:95
-    let venra_out = venra.Markup.new()
+pub fn face(name: str, avatar: Option<str>) -> view.Html { // src/layout.venra:95
+    let venra_out = view.Markup.new()
     if avatar is .Some(url) { // src/layout.venra:96
         venra_out.raw("<img src=\"")
         venra_out.link(url) // src/layout.venra:97
@@ -107,9 +107,9 @@ pub fn face(name: str, avatar: Option<str>) -> venra.Html { // src/layout.venra:
     (move venra_out).html()
 }
 
-pub fn auth(title: str, heading: str, highlight: str, lede: str, body: venra.Html) -> venra.Html { // src/layout.venra:104
-    let venra_out = venra.Markup.new()
-    let venra_out2 = venra.Markup.new()
+pub fn auth(title: str, heading: str, highlight: str, lede: str, body: view.Html) -> view.Html { // src/layout.venra:104
+    let venra_out = view.Markup.new()
+    let venra_out2 = view.Markup.new()
     {
         venra_out2.raw("<div class=\"auth\">\n  <header>\n    <a href=\"/\" aria-label=\"Venra home\">")
         venra_out2.put(logo()) // src/layout.venra:108
@@ -132,8 +132,8 @@ pub fn auth(title: str, heading: str, highlight: str, lede: str, body: venra.Htm
     (move venra_out).html()
 }
 
-pub fn plain_header() -> venra.Html { // src/layout.venra:130
-    let venra_out = venra.Markup.new()
+pub fn plain_header() -> view.Html { // src/layout.venra:130
+    let venra_out = view.Markup.new()
     venra_out.raw("<header class=\"header\">\n  <div class=\"header-frame\">\n    <a href=\"/\" aria-label=\"Venra home\">")
     venra_out.put(logo()) // src/layout.venra:133
     venra_out.raw("</a>\n    <div class=\"header-actions\">\n      ")
@@ -142,9 +142,9 @@ pub fn plain_header() -> venra.Html { // src/layout.venra:130
     (move venra_out).html()
 }
 
-pub fn missing_page(status: u64, message: str) -> venra.Html { // src/layout.venra:142
-    let venra_out = venra.Markup.new()
-    let venra_out3 = venra.Markup.new()
+pub fn missing_page(status: u64, message: str) -> view.Html { // src/layout.venra:142
+    let venra_out = view.Markup.new()
+    let venra_out3 = view.Markup.new()
     {
         venra_out3.raw("<main class=\"missing\">\n  <a href=\"/\" aria-label=\"Venra home\">")
         venra_out3.put(logo()) // src/layout.venra:145
@@ -158,8 +158,8 @@ pub fn missing_page(status: u64, message: str) -> venra.Html { // src/layout.ven
     (move venra_out).html()
 }
 
-pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> venra.Html { // src/layout.venra:156
-    let venra_out = venra.Markup.new()
+pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> view.Html { // src/layout.venra:156
+    let venra_out = view.Markup.new()
     venra_out.raw("<nav class=\"pager\" aria-label=\"Pages\">\n")
     if number > 1 { // src/layout.venra:158
         venra_out.raw("  <a class=\"button small\" href=\"")
@@ -188,8 +188,8 @@ pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> venra.
     (move venra_out).html()
 }
 
-pub fn also_editing(topic: str, names: str, what: str) -> venra.Html { // src/layout.venra:173
-    let venra_out = venra.Markup.new()
+pub fn also_editing(topic: str, names: str, what: str) -> view.Html { // src/layout.venra:173
+    let venra_out = view.Markup.new()
     venra_out.raw("<div id=\"editors\" data-live=\"")
     venra_out.put(topic) // src/layout.venra:174
     venra_out.raw("\">\n")

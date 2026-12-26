@@ -25,10 +25,10 @@ priv fn show(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails
     let me = c.me()?
     let since = venra.two_factor_since(me.id)?
     let step = match c.ask("step") ?? "" {
-        "setup" => if since is .None { start() } else { venra.no_html() },
-        "codes" => if since is .Some(_) { renew() } else { venra.no_html() },
-        "off" => if since is .Some(_) { turn_off() } else { venra.no_html() },
-        _ => venra.no_html(),
+        "setup" => if since is .None { start() } else { view.no_html() },
+        "codes" => if since is .Some(_) { renew() } else { view.no_html() },
+        "off" => if since is .Some(_) { turn_off() } else { view.no_html() },
+        _ => view.no_html(),
     }
     let state = if step.is_empty() { state(since, venra.recovery_codes_left(me.id)?) } else { step }
     venra.page(page(c.viewer()?, me, state, venra.sessions_of(me.id)?))

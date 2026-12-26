@@ -1,4 +1,4 @@
-namespace venra
+namespace view
 
 test "values are escaped, finished HTML is not" {
     let m = Markup.new()
@@ -31,9 +31,4 @@ test "an address cannot run a script" {
     m.part("a/b?c=d&e é")
     m.part(12i64)
     assert (move m).html().text() == "#/a?b=1&amp;c=&quot;a%2Fb%3Fc%3Dd%26e%20%C3%A912"
-}
-
-test "a path from a query stays in this application" {
-    for path in ["/", "/notes?page=2"] { assert local_path(path) == path }
-    for path in ["", "notes", "//elsewhere.example", "/\\elsewhere.example", "/\t/elsewhere.example", "https://elsewhere.example"] { assert local_path(path) == "/" }
 }

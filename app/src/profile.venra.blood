@@ -1,9 +1,9 @@
 // Made by `venra views` from src/profile.venra. Change that file, not this one.
 namespace app.profile
 
-pub fn show(me: venra.Viewer, account: venra.Account) -> venra.Html { // src/profile.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+pub fn show(me: venra.Viewer, account: venra.Account) -> view.Html { // src/profile.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         venra_out1.raw("<div class=\"settings\">\n  <section class=\"setting\" aria-labelledby=\"photo-title\">\n    <div>\n      <h2 id=\"photo-title\">Profile photo</h2>\n      <p>JPEG, PNG, GIF, or WebP up to 5MB.</p>\n    </div>\n    <div class=\"card\" id=\"photo\" data-live=\"users.changed\">\n      <form action=\"/api/assets/avatar\" method=\"post\" enctype=\"multipart/form-data\">\n        <input class=\"sr-only\" id=\"file\" name=\"file\" type=\"file\" accept=\"image/jpeg,image/png,image/gif,image/webp\" aria-label=\"Change profile photo\" data-autosubmit>\n        <div class=\"photo\">\n          <label class=\"portrait\" for=\"file\" title=\"Change profile photo\">")
         venra_out1.put(app.layout.face(account.name, account.avatar)) // src/profile.venra:13

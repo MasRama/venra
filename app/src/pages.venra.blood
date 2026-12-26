@@ -1,9 +1,9 @@
 // Made by `venra views` from src/pages.venra. Change that file, not this one.
 namespace app.pages
 
-priv fn home(signed_in: bool) -> venra.Html { // src/pages.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+priv fn home(signed_in: bool) -> view.Html { // src/pages.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         venra_out1.put(app.layout.plain_header()) // src/pages.venra:3
         venra_out1.raw("\n<main class=\"home\">\n  <div>\n    <h1>A web framework for Blood<em>.</em></h1>\n    <p>Accounts, roles, live updates and SQLite in one program. This is the example application.</p>\n    <div class=\"home-actions\">\n")
@@ -18,15 +18,15 @@ priv fn home(signed_in: bool) -> venra.Html { // src/pages.venra:1
     (move venra_out).html()
 }
 
-priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = .None) -> venra.Html { // src/pages.venra:29
-    let venra_out = venra.Markup.new()
+priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = .None) -> view.Html { // src/pages.venra:29
+    let venra_out = view.Markup.new()
     venra_out.raw("<div class=\"field\">\n  <label for=\"")
     venra_out.put(name) // src/pages.venra:31
     venra_out.raw("\">")
     venra_out.put(label) // src/pages.venra:31
     venra_out.raw("</label>\n")
     {
-        let visible = venra.held(false) // src/pages.venra:32
+        let visible = view.held(false) // src/pages.venra:32
         venra_out.raw("  <div class=\"secret-field\" data-v-state=\"{&quot;pages.secret.visible&quot;:")
         venra_out.known(visible) // src/pages.venra:33
         venra_out.raw("}\">\n    <input id=\"")
@@ -40,8 +40,8 @@ priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = 
         venra_out.raw("\" required")
         venra_out.attribute("data-match", matches) // src/pages.venra:34
         venra_out.raw(" data-v-show=\"{&quot;type&quot;:[&quot;text&quot;,[&quot;if&quot;,[&quot;$$&quot;,&quot;pages.secret.visible&quot;],&quot;text&quot;,&quot;password&quot;]]}\">\n    <button type=\"button\"")
-        if venra.never() {
-            visible = venra.held(!visible) // src/pages.venra:35
+        if view.never() {
+            visible = view.held(!visible) // src/pages.venra:35
         }
         venra_out.raw(" aria-pressed=\"")
         venra_out.put(visible) // src/pages.venra:35
@@ -57,9 +57,9 @@ priv fn secret(name: str, label: str, autocomplete: str, matches: Option<str> = 
     (move venra_out).html()
 }
 
-priv fn sign_in(next: str) -> venra.Html { // src/pages.venra:41
-    let venra_out = venra.Markup.new()
-    let venra_out2 = venra.Markup.new()
+priv fn sign_in(next: str) -> view.Html { // src/pages.venra:41
+    let venra_out = view.Markup.new()
+    let venra_out2 = view.Markup.new()
     {
         venra_out2.raw("<form action=\"/api/auth/login\" method=\"post\" data-then=\"")
         venra_out2.link(next) // src/pages.venra:43
@@ -75,9 +75,9 @@ priv fn sign_in(next: str) -> venra.Html { // src/pages.venra:41
     (move venra_out).html()
 }
 
-priv fn code(next: str) -> venra.Html { // src/pages.venra:58
-    let venra_out = venra.Markup.new()
-    let venra_out3 = venra.Markup.new()
+priv fn code(next: str) -> view.Html { // src/pages.venra:58
+    let venra_out = view.Markup.new()
+    let venra_out3 = view.Markup.new()
     {
         venra_out3.raw("<form action=\"/api/auth/two-factor/challenge\" method=\"post\" data-then=\"")
         venra_out3.link(next) // src/pages.venra:60
@@ -91,9 +91,9 @@ priv fn code(next: str) -> venra.Html { // src/pages.venra:58
     (move venra_out).html()
 }
 
-priv fn recovery(next: str) -> venra.Html { // src/pages.venra:74
-    let venra_out = venra.Markup.new()
-    let venra_out4 = venra.Markup.new()
+priv fn recovery(next: str) -> view.Html { // src/pages.venra:74
+    let venra_out = view.Markup.new()
+    let venra_out4 = view.Markup.new()
     {
         venra_out4.raw("<form action=\"/api/auth/two-factor/challenge\" method=\"post\" data-then=\"")
         venra_out4.link(next) // src/pages.venra:76
@@ -107,9 +107,9 @@ priv fn recovery(next: str) -> venra.Html { // src/pages.venra:74
     (move venra_out).html()
 }
 
-priv fn register(next: str) -> venra.Html { // src/pages.venra:90
-    let venra_out = venra.Markup.new()
-    let venra_out5 = venra.Markup.new()
+priv fn register(next: str) -> view.Html { // src/pages.venra:90
+    let venra_out = view.Markup.new()
+    let venra_out5 = view.Markup.new()
     {
         venra_out5.raw("<form action=\"/api/auth/register\" method=\"post\" data-then=\"")
         venra_out5.link(next) // src/pages.venra:92
@@ -125,9 +125,9 @@ priv fn register(next: str) -> venra.Html { // src/pages.venra:90
     (move venra_out).html()
 }
 
-priv fn new_password(next: str) -> venra.Html { // src/pages.venra:112
-    let venra_out = venra.Markup.new()
-    let venra_out6 = venra.Markup.new()
+priv fn new_password(next: str) -> view.Html { // src/pages.venra:112
+    let venra_out = view.Markup.new()
+    let venra_out6 = view.Markup.new()
     {
         venra_out6.raw("<form action=\"/api/auth/change-password\" method=\"post\" data-then=\"")
         venra_out6.link(next) // src/pages.venra:114
@@ -143,10 +143,10 @@ priv fn new_password(next: str) -> venra.Html { // src/pages.venra:112
     (move venra_out).html()
 }
 
-priv fn dashboard(me: venra.Viewer) -> venra.Html { // src/pages.venra:125
-    let venra_out = venra.Markup.new()
-    let venra_out8 = venra.Markup.new()
-    let venra_out7 = venra.Markup.new()
+priv fn dashboard(me: venra.Viewer) -> view.Html { // src/pages.venra:125
+    let venra_out = view.Markup.new()
+    let venra_out8 = view.Markup.new()
+    let venra_out7 = view.Markup.new()
     {
         {
             venra_out8.raw("Hi, <em>")

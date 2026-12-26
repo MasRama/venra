@@ -1,4 +1,4 @@
-namespace venra
+namespace view
 
 // QR codes (ISO/IEC 18004): byte mode, error correction level M, versions 1 to 15.
 

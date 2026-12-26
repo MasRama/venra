@@ -14,7 +14,7 @@
 @end
 
 {{-- The frame every page shares. --}}
-@pub view document(title: str, body: venra.Html)
+@pub view document(title: str, body: view.Html)
 <!doctype html>
 <html lang="en">
 <head>
@@ -37,7 +37,7 @@
 @end
 
 {{-- A page for someone who is signed in. `place` is the link in the navigation it belongs to. --}}
-@pub view shell(title: str, place: str, lede: str, me: venra.Viewer, body: venra.Html) with heading, actions
+@pub view shell(title: str, place: str, lede: str, me: venra.Viewer, body: view.Html) with heading, actions
 @wrap document(title)
 <header class="header">
   <div class="header-frame">
@@ -88,7 +88,7 @@
 @end
 
 @view link(path: str, label: str, place: str)
-<a href="{{ path }}" class="header-link" aria-current?="{{ venra.when(path == place, "page") }}">{{ label }}</a>
+<a href="{{ path }}" class="header-link" aria-current?="{{ view.when(path == place, "page") }}">{{ label }}</a>
 @end
 
 {{-- A picture of an account, or its initials. --}}
@@ -101,7 +101,7 @@
 @end
 
 {{-- A step of signing in. --}}
-@pub view auth(title: str, heading: str, highlight: str, lede: str, body: venra.Html)
+@pub view auth(title: str, heading: str, highlight: str, lede: str, body: view.Html)
 @wrap document(title)
 <div class="auth">
   <header>

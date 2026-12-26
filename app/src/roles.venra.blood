@@ -1,10 +1,10 @@
 // Made by `venra views` from src/roles.venra. Change that file, not this one.
 namespace app.roles
 
-priv fn list(me: venra.Viewer, entries: [Entry]) -> venra.Html { // src/roles.venra:1
-    let venra_out = venra.Markup.new()
-    let venra_out2 = venra.Markup.new()
-    let venra_out1 = venra.Markup.new()
+priv fn list(me: venra.Viewer, entries: [Entry]) -> view.Html { // src/roles.venra:1
+    let venra_out = view.Markup.new()
+    let venra_out2 = view.Markup.new()
+    let venra_out1 = view.Markup.new()
     {
         {
             if me.may("roles.create") { // src/roles.venra:4
@@ -25,14 +25,14 @@ priv fn list(me: venra.Viewer, entries: [Entry]) -> venra.Html { // src/roles.ve
     (move venra_out).html()
 }
 
-priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/roles.venra:27
-    let venra_out = venra.Markup.new()
+priv fn row(me: venra.Viewer, entry: Entry) -> view.Html { // src/roles.venra:27
+    let venra_out = view.Markup.new()
     let role = entry.role // src/roles.venra:28
     let protected = role.slug == venra.ADMIN_ROLE // src/roles.venra:29
     venra_out.raw("<tr id=\"role-")
     venra_out.put(role.id) // src/roles.venra:30
     venra_out.raw("\">\n  <td>\n    <div class=\"who top\">\n      <span class=\"badge ")
-    venra_out.put(venra.when(protected, "admin")) // src/roles.venra:33
+    venra_out.put(view.when(protected, "admin")) // src/roles.venra:33
     venra_out.raw("\" aria-hidden=\"true\">")
     venra_out.put(app.words.short(role.name)) // src/roles.venra:33
     venra_out.raw("</span>\n      <div>\n        <strong>\n          ")
@@ -63,7 +63,7 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/roles.venra:2
             venra_out.raw("      <li><strong>")
             venra_out.put(r.label) // src/roles.venra:57
             venra_out.raw("</strong><span")
-            venra_out.attribute("class", venra.when(r.full, "full")) // src/roles.venra:57
+            venra_out.attribute("class", view.when(r.full, "full")) // src/roles.venra:57
             venra_out.raw(">")
             venra_out.put(if r.full { "Full access" } else { r.actions.clone() }) // src/roles.venra:57
             venra_out.raw("</span></li>\n")
@@ -99,9 +99,9 @@ priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/roles.venra:2
     (move venra_out).html()
 }
 
-priv fn create(me: venra.Viewer, groups: [Group]) -> venra.Html { // src/roles.venra:81
-    let venra_out = venra.Markup.new()
-    let venra_out5 = venra.Markup.new()
+priv fn create(me: venra.Viewer, groups: [Group]) -> view.Html { // src/roles.venra:81
+    let venra_out = view.Markup.new()
+    let venra_out5 = view.Markup.new()
     {
         venra_out5.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">+</span>\n    <div><h2 id=\"form-title\">Create role</h2></div>\n    <a href=\"/roles\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  <form class=\"fields\" action=\"/api/roles\" method=\"post\" data-then=\"/roles\">\n    ")
         venra_out5.put(fields("", "", "", [], groups, me.admin)) // src/roles.venra:90
@@ -111,9 +111,9 @@ priv fn create(me: venra.Viewer, groups: [Group]) -> venra.Html { // src/roles.v
     (move venra_out).html()
 }
 
-priv fn edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [Group], editing: str) -> venra.Html { // src/roles.venra:98
-    let venra_out = venra.Markup.new()
-    let venra_out6 = venra.Markup.new()
+priv fn edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [Group], editing: str) -> view.Html { // src/roles.venra:98
+    let venra_out = view.Markup.new()
+    let venra_out6 = view.Markup.new()
     {
         venra_out6.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">")
         venra_out6.put(app.words.short(role.name)) // src/roles.venra:102
@@ -137,8 +137,8 @@ priv fn edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [
     (move venra_out).html()
 }
 
-priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool) -> venra.Html { // src/roles.venra:118
-    let venra_out = venra.Markup.new()
+priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool) -> view.Html { // src/roles.venra:118
+    let venra_out = view.Markup.new()
     venra_out.raw("<div class=\"field\">\n  <label for=\"name\">Name</label>\n  <input id=\"name\" name=\"name\" class=\"input\" value=\"")
     venra_out.put(name) // src/roles.venra:121
     venra_out.raw("\" maxlength=\"100\" autocomplete=\"off\" required>\n  <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n</div>\n<div class=\"field\">\n  <label for=\"slug\">Slug</label>\n  <input id=\"slug\" name=\"slug\" class=\"input mono\" value=\"")
@@ -147,7 +147,7 @@ priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups
     venra_out.put(description) // src/roles.venra:131
     venra_out.raw("</textarea>\n  <p class=\"error\" data-error=\"description\" role=\"alert\"></p>\n</div>\n\n")
     {
-        let find = venra.held("") // src/roles.venra:135
+        let find = view.held("") // src/roles.venra:135
         venra_out.raw("<fieldset class=\"field all\"")
         venra_out.attribute("disabled", !may_grant) // src/roles.venra:136
         venra_out.raw(" data-v-state=\"{&quot;roles.fields.find&quot;:")
@@ -171,7 +171,7 @@ priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups
             for p in group.permissions { // src/roles.venra:148
                 let about = "${group.resource} ${p.name} ${p.description ?? ""}" // src/roles.venra:149
                 venra_out.raw("      <label class=\"grant\"")
-                venra_out.attribute("hidden", !venra.finds(about, find)) // src/roles.venra:150
+                venra_out.attribute("hidden", !view.finds(about, find)) // src/roles.venra:150
                 venra_out.raw(" data-v-show=\"{&quot;hidden?&quot;:[&quot;!&quot;,[&quot;finds&quot;,")
                 venra_out.known(about) // src/roles.venra:150
                 venra_out.raw(",[&quot;$$&quot;,&quot;roles.fields.find&quot;]]]}\">\n        <input type=\"checkbox\" name=\"permissions[]\" value=\"")

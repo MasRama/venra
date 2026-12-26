@@ -53,7 +53,7 @@ test('directives and the Blood in them', () => {
 
 test('values in text and in attributes', () => {
   expect('<b>{{ note.title() }}</b>', [['{{', 'punctuation.section.embedded'], ['title', 'entity.name.function.blood'], ['}}', 'punctuation.section.embedded'], ['b', 'entity.name.tag']]);
-  const pieces = expect('<a class="x {{ venra.when(on, "on") }}" href="/notes/{{ id }}">Go</a>', [['on', 'string.quoted.double.blood'], ['/notes/', 'string.quoted.double.html'], ['href', 'entity.other.attribute-name']]);
+  const pieces = expect('<a class="x {{ view.when(on, "on") }}" href="/notes/{{ id }}">Go</a>', [['on', 'string.quoted.double.blood'], ['/notes/', 'string.quoted.double.html'], ['href', 'entity.other.attribute-name']]);
   assert.ok(!pieces.at(-4).scopes.includes('string'), 'the text after the tag is text');
   expect('<input disabled?="{{ !ready }}" name="a">', [['ready', 'meta.embedded'], ['name', 'entity.other.attribute-name']]);
 });

@@ -149,7 +149,7 @@ priv fn setup_two_factor(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails {
     j.text("secret", secret)
     let url = otpauth_url("Venra", me.email, secret)
     j.text("otpauthUrl", url)
-    j.maybe_text("qr", qr_image(url))
+    j.maybe_text("qr", view.qr_image(url))
     done("Scan the code with your authenticator app", (move j).done())
 }
 
