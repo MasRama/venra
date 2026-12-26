@@ -21,6 +21,7 @@ pub struct Incoming {
     pub content_type: str = "",
     pub accepts_gzip: bool = false,
     pub ip: u32 = 0,
+    pub conn: u64 = 0,
     pub started: i64 = 0,
 }
 
@@ -261,6 +262,7 @@ priv fn context_of(r: Incoming, pass: Pass, route: Route) -> Ctx {
         csrf: pass.csrf.clone(),
         actor: pass.actor.clone(),
         headers: [],
+        conn: r.conn,
     }
 }
 
@@ -273,6 +275,7 @@ priv fn outgoing(answer: Answer, c: Ctx) -> Outgoing {
         }
         .Page { html } => outgoing_page(answer.status, html),
         .File { kind, bytes } => Outgoing { status: answer.status, kind: kind.clone(), body: bytes.clone(), headers: [] },
+        .Written => Outgoing { status: 200, kind: "text/plain; charset=UTF-8", body: [], headers: [] },
         .Stream => Outgoing { status: 200, kind: "text/event-stream", body: [], headers: [], stream: c.actor.clone() },
     }
     for h in c.headers { out.headers.push(h.clone()) }

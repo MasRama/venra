@@ -1,0 +1,55 @@
+namespace venra
+
+/// Counts for as long as someone listens.
+layer Teller: Feature needs { Feature, Runtime, sql.Db } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("teller")
+        app.post("/count/{n}", "count", .Public, RouteOptions { pieces: true, cross_site: true })
+        app.post("/plain", "plain", .Public, RouteOptions { cross_site: true })
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature != "teller" { return Feature.handle(mut c)? }
+        let last = std.text.parse_i64(c.param(0)) ?? 0
+        if last == 0 && c.route == "count" { fail refusal(400, "NOTHING", "Nothing to count") }
+        c.header("Cache-Control", "no-cache")
+        c.open(201, "text/event-stream")?
+        for i in 1..last + 1 { if !c.write("data: $i\n\n") { break } }
+        Answer { status: 200, payload: .Written }
+    }
+    ..
+}
+
+test "an answer in pieces" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Teller,
+    } {
+        try_out()?
+        provide { Connections.Memory, Web(Runtime.config()) } {
+            let whole = http.call_exchange(http.TestReq.new(.Post, "/count/3"))
+            assert whole.status == 201 && whole.body_text()? == "data: 1\n\ndata: 2\n\ndata: 3\n\n"
+            assert (whole.header("content-type") ?? "") == "text/event-stream" && (whole.header("cache-control") ?? "") == "no-cache"
+            assert http.call_exchange(http.TestReq.new(.Post, "/count/0")).status == 400
+            assert http.call_exchange(http.TestReq.new(.Post, "/plain")).status == 500
+        }
+
+        // As the server sends it while the route is still writing.
+        Runtime.expect_written(7, [("X-Base", "1")])
+        assert !Runtime.write_written(7, "early") && Runtime.begin_written(7) is .None
+        assert Runtime.open_written(7, 200, "text/plain", []) && Runtime.write_written(7, "one")
+        assert Runtime.begin_written(7) is .Some(head) && head.0 == 200 && head.1.contains(("X-Base", "1"))
+        assert Runtime.next_piece(7) is .Bytes { bytes } && bytes.len() == 3
+        assert Runtime.next_piece(7) is .Nothing
+        assert Runtime.write_written(7, "two") && Runtime.end_written(7) is .None
+        assert Runtime.next_piece(7) is .Bytes { bytes: rest } && rest.len() == 3
+        assert Runtime.next_piece(7) is .End
+        Runtime.drop_written(7)
+        assert !Runtime.write_written(7, "late")
+    }
+}

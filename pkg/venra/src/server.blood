@@ -35,6 +35,7 @@ priv fn incoming(meta: http.RequestMeta, req: http.Request) -> Incoming needs { 
         content_type: kind,
         accepts_gzip: header_of(req, "accept-encoding").contains("gzip"),
         ip: Connections.address(meta.conn_id.raw()),
+        conn: meta.conn_id.raw(),
         started: Runtime.now(),
     }
 }
@@ -99,9 +100,26 @@ priv fn serve_api(meta: http.RequestMeta, req: http.Request) -> http.Outcome nee
         .Some(early) => early,
         .None => pass_for(r, r.body.len()),
     }
+    let pieces = r.route is .Some(route) && route.pieces
+    if pieces { Runtime.expect_written(r.conn, all_headers(pass, plain(200, ""))) }
     let out = answer_api(r, pass)
+    if pieces { return end_pieces(r, pass, mut out) }
     if out.stream is .Some(who) { return open_stream(meta, r, pass, out, who) }
     .Reply(to_response(r, pass, mut out))
+}
+
+/// Closes an answer in pieces. One the server has not begun to send goes out whole, and a route that
+/// opened none has its answer sent as any other.
+priv fn end_pieces(r: Incoming, pass: Pass, mut out: Outgoing) -> http.Outcome needs { Runtime } {
+    let .Some(whole) = Runtime.end_written(r.conn) else {
+        log_request(r, pass, 200)
+        return .Abort
+    }
+    if whole.status == 0 { return .Reply(to_response(r, pass, mut out)) }
+    let res = http.Response.bytes(whole.status, whole.waiting.clone())
+    for h in written_headers(whole) { res = res.with_added_header(h.0, h.1) }
+    log_request(r, pass, whole.status)
+    .Reply(res)
 }
 
 /// Whether every migration is in place.
@@ -186,7 +204,20 @@ pub layer Web(settings: Config): http.Exchange needs { Feature, Runtime, sql.Db,
         let path = std.bytes.to_str(req.path()) ?? ""
         if is_api(path) || meta.route_id < FIRST_OWN { serve_api(meta, req) } else { serve_other(site, meta, req) }
     }
-    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Runtime.unlisten(meta.conn_id) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) {
+        Runtime.unlisten(meta.conn_id)
+        Runtime.drop_written(meta.conn_id.raw())
+    }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        match Runtime.next_piece(meta.conn_id.raw()) {
+            .Bytes { bytes } => {
+                out.push_bytes(bytes)
+                .More
+            }
+            .Nothing => .Wait,
+            .End => .Done,
+        }
+    }
 }
 
 /// A heavy request on its way to a worker task.
@@ -201,21 +232,35 @@ priv fn drop_job(move j: Job) {
     done.release()
 }
 
-priv layer HandOver(jobs: std.sync.Channel<Job>): http.WorkerHandler {
+priv layer HandOver(jobs: std.sync.Channel<Job>): http.WorkerHandler needs { Runtime } {
     fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome { hand_over(jobs, meta, mut req) }
 }
 
-priv fn hand_over(jobs: std.sync.Channel<Job>, meta: http.RequestMeta, mut req: http.Request) -> http.Outcome {
+priv fn hand_over(jobs: std.sync.Channel<Job>, meta: http.RequestMeta, mut req: http.Request) -> http.Outcome needs { Runtime } {
+    let pieces = Runtime.route(meta.route_id.to_u64()) is .Some(route) && route.pieces
     let done: std.sync.Channel<http.Outcome> = std.sync.Channel.new(1)
     let out: http.Outcome = .Abort
     let copy = req.clone()
     match jobs.send(Job { meta, req: move copy, done: done.sink() }) {
-        .Ok(_) => { out = done.recv() ?? .Abort }
+        .Ok(_) => { out = if pieces { first_of(done, meta.conn_id) } else { done.recv() ?? .Abort } }
         .Err(.Full { item }) => { drop_job(move item) }
         .Err(.Closed { item }) => { drop_job(move item) }
     }
     done.close_drain({ move _o => () })
     out
+}
+
+/// Waits until a route has opened its answer in pieces, or answered in another way.
+priv fn first_of(done: std.sync.Channel<http.Outcome>, conn: http.ConnId) -> http.Outcome needs { Runtime } {
+    loop {
+        match done.recv_timeout(LOOK_NS) {
+            .Ok(answer) => return answer.clone(),
+            .Err(.Closed) => return .Abort,
+            .Err(.Timeout) => {}
+        }
+        if begun(conn) is .Some(answer) { return answer }
+        continue
+    }
 }
 
 priv fn work(jobs: std.sync.Channel<Job>) needs { Feature, Runtime, sql.Db, Connections } {

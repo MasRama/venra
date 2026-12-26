@@ -1,0 +1,104 @@
+namespace venra
+
+/// Bytes a visitor may fall behind before the answer is given up.
+priv const MOST_WAITING: u64 = 4_194_304
+/// Silence after which an event stream gets a comment, so that no proxy takes it for dead.
+priv const QUIET_MS: i64 = 15_000
+/// How long an answer nobody fetched is kept.
+priv const LEFT_BEHIND_MS: i64 = 60_000
+/// How often the server looks whether a route has opened its answer.
+priv const LOOK_NS: u64 = 10_000_000
+
+/// An answer that is written while it is already on its way.
+priv struct Written {
+    conn: u64,
+    /// Headers of the framework and the checks.
+    base: Vec<(str, str)>,
+    status: u16 = 0,
+    kind: str = "",
+    headers: Vec<(str, str)> = [],
+    waiting: Vec<u8> = [],
+    /// Whether the server has begun to send it.
+    sending: bool = false,
+    ended: bool = false,
+    /// Whether what was sent so far ends with a line.
+    at_line: bool = true,
+    touched: i64,
+}
+
+/// What the server does next with an answer in pieces.
+priv enum Piece { Bytes { bytes: Vec<u8> }, Nothing, End }
+
+priv fn written_at(all: Vec<Written>, conn: u64) -> Option<u64> {
+    for i in 0..all.len() { if all[i].conn == conn { return .Some(i) } }
+    .None
+}
+
+priv fn write_in(mut all: Vec<Written>, conn: u64, bytes: [u8], now: i64) -> bool {
+    let .Some(at) = written_at(all, conn) else { return false }
+    if all[at].status == 0 || all[at].waiting.len() + bytes.len > MOST_WAITING { return false }
+    all[at].waiting.append_move(bytes.to_vec())
+    all[at].touched = now
+    true
+}
+
+priv fn next_piece_in(mut all: Vec<Written>, conn: u64, now: i64) -> Piece {
+    let .Some(at) = written_at(all, conn) else { return .End }
+    if all[at].waiting.len() > 0 {
+        let bytes = std.mem.take(mut all[at].waiting)
+        all[at].at_line = bytes[bytes.len() - 1] == 10
+        all[at].touched = now
+        return .Bytes { bytes }
+    }
+    if all[at].ended { return .End }
+    if all[at].at_line && all[at].kind.starts_with("text/event-stream") && now - all[at].touched >= QUIET_MS {
+        all[at].touched = now
+        let comment: [u8] = ": keepalive\n\n"
+        return .Bytes { bytes: comment.to_vec() }
+    }
+    .Nothing
+}
+
+/// Ends an answer. Returns it when the server had not begun to send it, to be sent in one go.
+priv fn end_in(mut all: Vec<Written>, conn: u64, now: i64) -> Option<Written> {
+    let at = written_at(all, conn) ?? { return .None }
+    if all[at].sending {
+        all[at].ended = true
+        all[at].touched = now
+        return .None
+    }
+    let whole = all[at].clone()
+    all.retain { w => w.conn != conn }
+    .Some(whole)
+}
+
+/// Opens an answer that is written in pieces, on a route with `RouteOptions { pieces: true }`. Set
+/// headers before; a refusal after this no longer reaches the visitor.
+pub fn Ctx.open(c: Ctx, status: u16, kind: str) needs { Runtime } fails { Trouble } {
+    if !Runtime.open_written(c.conn, status, kind, c.headers) { fail trouble("${c.path} answers in pieces: declare it with RouteOptions { pieces: true }") }
+}
+
+/// Sends `text` on its way. `false` when nobody takes the answer any more, so the route can stop.
+pub fn Ctx.write(c: Ctx, text: str) -> bool needs { Runtime } { Runtime.write_written(c.conn, text) }
+
+/// The head of an answer the server can begin to send.
+priv fn begun(conn: http.ConnId) -> Option<http.Outcome> needs { Runtime } {
+    let .Some((status, headers)) = Runtime.begin_written(conn.raw()) else { return .None }
+    let head = http.ResponseHead { status }
+    for h in headers { head.headers.append(h.0, h.1) ?? () }
+    .Some(.Pull { head })
+}
+
+/// Every header of the answer.
+priv fn written_headers(w: Written) -> Vec<(str, str)> {
+    let all = w.base.clone()
+    settle(mut all, [("Content-Type", w.kind.clone()), ("X-Accel-Buffering", "no")])
+    settle(mut all, w.headers)
+    all
+}
+
+/// Lets the server's own task look for new pieces. The hub wakes it for any event, and nobody has
+/// the empty connection this one is for.
+priv fn wake_server() needs { http.SseHub } {
+    let _ = http.SseHub.push_to(http.RequestMeta {}.conn_id, http.SseFrame.data("-"))
+}

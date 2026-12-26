@@ -27,6 +27,8 @@ pub enum Payload {
     File { kind: str, bytes: Vec<u8> },
     /// Starts a live update stream.
     Stream,
+    /// Everything was written with `c.write`.
+    Written,
 }
 
 /// What a route answers with.
@@ -70,6 +72,8 @@ pub struct Ctx {
     pub actor: Option<Actor>,
     /// Extra response headers.
     pub headers: Vec<(str, str)>,
+    /// The connection, for an answer in pieces.
+    priv conn: u64 = 0,
     /// What the route reported so far.
     priv reports: Vec<Activity> = [],
 }

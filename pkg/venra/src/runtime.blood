@@ -57,6 +57,17 @@ pub shareable service Runtime {
     /// Sends one live event; `false` when the listener is too slow to take it.
     fn send(conn: http.ConnId, event: str, data: str) -> bool;
 
+    /// Makes room for an answer in pieces. Closed again by `end_written`.
+    fn expect_written(conn: u64, move base: Vec<(str, str)>);
+    fn open_written(conn: u64, status: u16, kind: str, headers: Vec<(str, str)>) -> bool;
+    fn write_written(conn: u64, bytes: [u8]) -> bool;
+    fn begin_written(conn: u64) -> Option<(u16, Vec<(str, str)>)>;
+    fn next_piece(conn: u64) -> Piece;
+    fn end_written(conn: u64) -> Option<Written>;
+    fn drop_written(conn: u64);
+    /// Drops answers nobody fetched, and lets the server look after the quiet ones.
+    fn tidy_written();
+
     fn put_file(key: str, move bytes: Vec<u8>) fails { Trouble };
     fn get_file(key: str) -> Option<Vec<u8>>;
     fn delete_file(key: str) -> bool;
@@ -73,6 +84,7 @@ priv struct Memory {
     attempts_swept: i64,
     editors: Vec<Editor>,
     listeners: Vec<Listener>,
+    written: Vec<Written>,
 }
 
 /// Distinct addresses each in-memory limit remembers. Past it, newcomers are refused.
@@ -88,6 +100,7 @@ priv fn new_memory() -> std.sync.Mutex<Memory> needs { std.sys.Random } fails { 
         attempts_swept: 0,
         editors: [],
         listeners: [],
+        written: [],
     }
     std.sync.Mutex.new(move empty)
 }
@@ -310,6 +323,63 @@ pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
     }
     fn send(conn: http.ConnId, event: str, data: str) -> bool {
         http.SseHub.push_to(conn, http.SseFrame { event: event.clone(), data: data.clone() })
+    }
+
+    fn expect_written(conn: u64, move base: Vec<(str, str)>) {
+        let now = wall_ms()
+        memory.with { mut m =>
+            m.written.retain { w => w.conn != conn }
+            m.written.push(Written { conn, base: base.clone(), touched: now })
+        }
+    }
+    fn open_written(conn: u64, status: u16, kind: str, headers: Vec<(str, str)>) -> bool {
+        memory.with { mut m =>
+            match written_at(m.written, conn) {
+                .Some(at) => {
+                    m.written[at].status = status
+                    m.written[at].kind = kind.clone()
+                    m.written[at].headers = headers.clone()
+                    true
+                }
+                .None => false,
+            }
+        }
+    }
+    fn write_written(conn: u64, bytes: [u8]) -> bool {
+        let now = wall_ms()
+        let taken = memory.with { mut m => write_in(mut m.written, conn, bytes, now) }
+        if taken { wake_server() }
+        taken
+    }
+    fn begin_written(conn: u64) -> Option<(u16, Vec<(str, str)>)> {
+        memory.with { mut m =>
+            match written_at(m.written, conn) {
+                .Some(at) if m.written[at].status != 0 => {
+                    m.written[at].sending = true
+                    .Some((m.written[at].status, written_headers(m.written[at])))
+                }
+                _ => .None,
+            }
+        }
+    }
+    fn next_piece(conn: u64) -> Piece {
+        let now = wall_ms()
+        memory.with { mut m => next_piece_in(mut m.written, conn, now) }
+    }
+    fn end_written(conn: u64) -> Option<Written> {
+        let now = wall_ms()
+        let whole = memory.with { mut m => end_in(mut m.written, conn, now) }
+        if whole is .None { wake_server() }
+        whole
+    }
+    fn drop_written(conn: u64) { memory.with { mut m => m.written.retain { w => w.conn != conn } } }
+    fn tidy_written() {
+        let now = wall_ms()
+        let any = memory.with { mut m =>
+            m.written.retain { w => !(w.ended && now - w.touched > LEFT_BEHIND_MS) }
+            m.written.len() > 0
+        }
+        if any { wake_server() }
     }
 
     fn put_file(key: str, move bytes: Vec<u8>) fails { Trouble } {
