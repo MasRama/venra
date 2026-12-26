@@ -80,6 +80,9 @@ async function step(label, who, method, path, make = () => ({}), ignore = []) {
   });
   const x = shape(left);
   const y = shape(right);
+  // Nara has no links for forgotten passwords, so its activity log does not know this action.
+  const actions = y.body?.data?.actions;
+  if (Array.isArray(actions)) y.body.data.actions = actions.filter(({ action }) => action !== 'auth.password-reset');
   checked += 1;
   const gaps = Object.keys(x).filter((k) => !ignore.includes(k) && JSON.stringify(x[k]) !== JSON.stringify(y[k]));
   if (gaps.length) {

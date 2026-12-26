@@ -159,6 +159,7 @@ Version 0.1.0, measured on one 12-core laptop with 64 connections:
 - A Nara database does not open in Venra.
 - Avatars without transparency are stored as JPEG instead of WebP.
 - Logs go to standard output only.
+- A forgotten password can be replaced through a link by mail.
 - The server listens on IPv4 only.
 - A fault that Blood cannot catch, such as an index out of bounds, ends the whole program. Run it under a supervisor.
 
