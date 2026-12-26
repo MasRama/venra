@@ -1,0 +1,172 @@
+// Made by `venra views` from src/roles.venra. Change that file, not this one.
+namespace app.roles
+
+priv fn list(me: venra.Viewer, entries: [Entry]) -> venra.Html { // src/roles.venra:1
+    let venra_out = venra.Markup.new()
+    let venra_out2 = venra.Markup.new()
+    let venra_out1 = venra.Markup.new()
+    {
+        {
+            if me.may("roles.create") { // src/roles.venra:4
+                venra_out2.raw("<a href=\"/roles/new\" class=\"primary add\">New role</a>\n")
+            }
+        }
+        venra_out1.raw("<section class=\"window\" id=\"list\" data-live=\"auth.roles-changed auth.roles-editing\" aria-labelledby=\"list-title\">\n  <div class=\"window-bar\">\n    <h2 id=\"list-title\">Role directory</h2>\n    <span class=\"count\">")
+        venra_out1.put(app.words.count(entries.len.to_i64(), "role", "roles")) // src/roles.venra:11
+        venra_out1.raw("</span>\n  </div>\n  <div class=\"scroll\">\n    <table class=\"table wide\">\n      <thead><tr><th scope=\"col\">Role</th><th scope=\"col\">Permissions</th><th scope=\"col\">Users</th><th scope=\"col\">Actions</th></tr></thead>\n      <tbody>\n")
+        for entry in entries { // src/roles.venra:17
+            venra_out1.raw("        ")
+            venra_out1.put(row(me, entry)) // src/roles.venra:18
+            venra_out1.raw("\n")
+        }
+        venra_out1.raw("      </tbody>\n    </table>\n  </div>\n</section>\n")
+    }
+    venra_out.put(app.layout.shell("Roles", "/roles", "Define role access and assign the permissions each role carries.", me, (move venra_out1).html(), actions: (move venra_out2).html())) // src/roles.venra:2
+    (move venra_out).html()
+}
+
+priv fn row(me: venra.Viewer, entry: Entry) -> venra.Html { // src/roles.venra:27
+    let venra_out = venra.Markup.new()
+    let role = entry.role // src/roles.venra:28
+    let protected = role.slug == venra.ADMIN_ROLE // src/roles.venra:29
+    venra_out.raw("<tr>\n  <td>\n    <div class=\"who top\">\n      <span class=\"badge ")
+    venra_out.put(venra.when(protected, "admin")) // src/roles.venra:33
+    venra_out.raw("\" aria-hidden=\"true\">")
+    venra_out.put(app.words.short(role.name)) // src/roles.venra:33
+    venra_out.raw("</span>\n      <div>\n        <strong>\n          ")
+    venra_out.put(role.name) // src/roles.venra:36
+    venra_out.raw("\n")
+    if protected { // src/roles.venra:37
+        venra_out.raw("          <span class=\"chip admin tiny\">Protected</span>\n")
+    }
+    venra_out.raw("        </strong>\n        <small class=\"mono\">")
+    venra_out.put(role.slug) // src/roles.venra:41
+    venra_out.raw("</small>\n")
+    if entry.editing.len() > 0 { // src/roles.venra:42
+        venra_out.raw("        <span class=\"live\">")
+        venra_out.put(entry.editing) // src/roles.venra:43
+        venra_out.raw(" editing</span>\n")
+    }
+    if role.description is .Some(text) { // src/roles.venra:45
+        venra_out.raw("        <small class=\"about\">")
+        venra_out.put(text) // src/roles.venra:46
+        venra_out.raw("</small>\n")
+    }
+    venra_out.raw("      </div>\n    </div>\n  </td>\n  <td>\n")
+    if entry.reach.len() == 0 { // src/roles.venra:52
+        venra_out.raw("    <span class=\"muted\">No permissions</span>\n")
+    } else {
+        venra_out.raw("    <ul class=\"grants\">\n")
+        for r in entry.reach { // src/roles.venra:56
+            venra_out.raw("      <li><strong>")
+            venra_out.put(r.label) // src/roles.venra:57
+            venra_out.raw("</strong><span")
+            venra_out.attribute("class", venra.when(r.full, "full")) // src/roles.venra:57
+            venra_out.raw(">")
+            venra_out.put(if r.full { "Full access" } else { r.actions.clone() }) // src/roles.venra:57
+            venra_out.raw("</span></li>\n")
+        }
+        venra_out.raw("    </ul>\n")
+    }
+    venra_out.raw("  </td>\n  <td><span class=\"members\"><b>")
+    venra_out.put(entry.members) // src/roles.venra:62
+    venra_out.raw("</b> ")
+    venra_out.put(if entry.members == 1 { "user" } else { "users" }) // src/roles.venra:62
+    venra_out.raw("</span></td>\n  <td>\n")
+    if !protected { // src/roles.venra:64
+        venra_out.raw("    <div class=\"row-actions\">\n")
+        if me.may("roles.edit") { // src/roles.venra:66
+            venra_out.raw("      <a class=\"button small\" href=\"/roles/")
+            venra_out.part(role.id) // src/roles.venra:67
+            venra_out.raw("\" aria-label=\"Edit ")
+            venra_out.put(role.name) // src/roles.venra:67
+            venra_out.raw("\">Edit</a>\n")
+        }
+        if me.may("roles.delete") { // src/roles.venra:69
+            venra_out.raw("      <form action=\"/api/roles\" method=\"post\" data-method=\"delete\" data-confirm=\"Delete ")
+            venra_out.put(role.name) // src/roles.venra:70
+            venra_out.raw("? This cannot be undone.\">\n        <input type=\"hidden\" name=\"ids[]\" value=\"")
+            venra_out.put(role.id) // src/roles.venra:71
+            venra_out.raw("\">\n        <button class=\"button small danger\" aria-label=\"Delete ")
+            venra_out.put(role.name) // src/roles.venra:72
+            venra_out.raw("\">Delete</button>\n      </form>\n")
+        }
+        venra_out.raw("    </div>\n")
+    }
+    venra_out.raw("  </td>\n</tr>\n")
+    (move venra_out).html()
+}
+
+priv fn create(me: venra.Viewer, groups: [Group]) -> venra.Html { // src/roles.venra:81
+    let venra_out = venra.Markup.new()
+    let venra_out5 = venra.Markup.new()
+    {
+        venra_out5.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">+</span>\n    <div><h2 id=\"form-title\">Create role</h2></div>\n    <a href=\"/roles\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  <form class=\"fields\" action=\"/api/roles\" method=\"post\" data-then=\"/roles\">\n    ")
+        venra_out5.put(fields("", "", "", [], groups, me.admin)) // src/roles.venra:90
+        venra_out5.raw("\n    <p class=\"alert wrong all\" data-error role=\"alert\"></p>\n    <div class=\"sheet-foot all\"><button class=\"primary\">Create role</button><a href=\"/roles\" class=\"plain\">Cancel</a></div>\n  </form>\n</section>\n")
+    }
+    venra_out.put(app.layout.shell("New role", "/roles", "Name the role and choose what its members can see and do.", me, (move venra_out5).html())) // src/roles.venra:82
+    (move venra_out).html()
+}
+
+priv fn edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [Group], editing: str) -> venra.Html { // src/roles.venra:98
+    let venra_out = venra.Markup.new()
+    let venra_out6 = venra.Markup.new()
+    {
+        venra_out6.raw("<section class=\"sheet\" aria-labelledby=\"form-title\">\n  <div class=\"sheet-head\">\n    <span class=\"badge large\" aria-hidden=\"true\">")
+        venra_out6.put(app.words.short(role.name)) // src/roles.venra:102
+        venra_out6.raw("</span>\n    <div><h2 id=\"form-title\">")
+        venra_out6.put(role.name) // src/roles.venra:103
+        venra_out6.raw("</h2><p class=\"mono\">")
+        venra_out6.put(role.slug) // src/roles.venra:103
+        venra_out6.raw("</p></div>\n    <a href=\"/roles\" class=\"close\" aria-label=\"Close\">×</a>\n  </div>\n  ")
+        venra_out6.put(app.layout.also_editing("auth.roles-editing", editing, "role")) // src/roles.venra:106
+        venra_out6.raw("\n  <form class=\"fields\" id=\"role\" action=\"/api/roles/")
+        venra_out6.part(role.id) // src/roles.venra:107
+        venra_out6.raw("\" method=\"post\" data-method=\"put\" data-then=\"/roles\" data-live=\"auth.roles-changed\" data-editing=\"/api/roles/")
+        venra_out6.put(role.id) // src/roles.venra:107
+        venra_out6.raw("/editing\">\n    <input type=\"hidden\" name=\"revision\" value=\"")
+        venra_out6.put(role.revision) // src/roles.venra:108
+        venra_out6.raw("\" data-number>\n    <p class=\"alert said all\" data-notice role=\"status\"></p>\n    ")
+        venra_out6.put(fields(role.name, role.slug, role.description ?? "", granted, groups, me.admin)) // src/roles.venra:110
+        venra_out6.raw("\n    <p class=\"alert wrong all\" data-error role=\"alert\"></p>\n    <div class=\"sheet-foot all\"><button class=\"primary\">Save changes</button><a href=\"/roles\" class=\"plain\">Cancel</a></div>\n  </form>\n</section>\n")
+    }
+    venra_out.put(app.layout.shell("Edit role", "/roles", "Changes reach everyone with this role at once.", me, (move venra_out6).html())) // src/roles.venra:99
+    (move venra_out).html()
+}
+
+priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool) -> venra.Html { // src/roles.venra:118
+    let venra_out = venra.Markup.new()
+    venra_out.raw("<div class=\"field\">\n  <label for=\"name\">Name</label>\n  <input id=\"name\" name=\"name\" class=\"input\" value=\"")
+    venra_out.put(name) // src/roles.venra:121
+    venra_out.raw("\" maxlength=\"100\" autocomplete=\"off\" required>\n  <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n</div>\n<div class=\"field\">\n  <label for=\"slug\">Slug</label>\n  <input id=\"slug\" name=\"slug\" class=\"input mono\" value=\"")
+    venra_out.put(slug) // src/roles.venra:126
+    venra_out.raw("\" maxlength=\"100\" autocomplete=\"off\" spellcheck=\"false\" required>\n  <p class=\"error\" data-error=\"slug\" role=\"alert\"></p>\n</div>\n<div class=\"field all\">\n  <label for=\"description\">Description</label>\n  <textarea id=\"description\" name=\"description\" class=\"input\" rows=\"3\" maxlength=\"500\">")
+    venra_out.put(description) // src/roles.venra:131
+    venra_out.raw("</textarea>\n  <p class=\"error\" data-error=\"description\" role=\"alert\"></p>\n</div>\n\n<fieldset class=\"field all\"")
+    venra_out.attribute("disabled", !may_grant) // src/roles.venra:135
+    venra_out.raw(">\n  <legend>Permissions</legend>\n  <p class=\"hint\">")
+    venra_out.put(if may_grant { "Choose what members of this role can see and do." } else { "Only an administrator can change permissions." }) // src/roles.venra:137
+    venra_out.raw("</p>\n  <div class=\"groups\">\n")
+    for group in groups { // src/roles.venra:139
+        venra_out.raw("    <fieldset class=\"group\">\n      <legend class=\"sr-only\">")
+        venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:141
+        venra_out.raw("</legend>\n      <div class=\"group-head\" aria-hidden=\"true\"><span>")
+        venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:142
+        venra_out.raw("</span><span class=\"count\" data-ticked></span></div>\n")
+        for p in group.permissions { // src/roles.venra:143
+            venra_out.raw("      <label class=\"grant\">\n        <input type=\"checkbox\" name=\"permissions[]\" value=\"")
+            venra_out.put(p.slug) // src/roles.venra:145
+            venra_out.raw("\"")
+            venra_out.attribute("checked", granted.contains(p.slug)) // src/roles.venra:145
+            venra_out.raw(">\n        <span>")
+            venra_out.put(p.name) // src/roles.venra:146
+            venra_out.raw("<small>")
+            venra_out.put(p.description) // src/roles.venra:146
+            venra_out.raw("</small></span>\n      </label>\n")
+        }
+        venra_out.raw("    </fieldset>\n")
+    }
+    venra_out.raw("  </div>\n  <p class=\"error\" data-error=\"permissions\" role=\"alert\"></p>\n</fieldset>\n")
+    (move venra_out).html()
+}

@@ -1,0 +1,136 @@
+@view page(me: venra.Viewer, actor: venra.Actor, two_factor: venra.Html, sessions: [venra.Session])
+@wrap app.layout.shell("Security", "/security", "Add a second sign-in step and see every device that can open your account.", me)
+<div class="settings">
+  <section class="setting" aria-labelledby="two-factor-title">
+    <div>
+      <h2 id="two-factor-title">Two-factor authentication</h2>
+      <p>After your password, sign-in also asks for a code from an authenticator app such as 1Password, Google Authenticator, or Authy.</p>
+    </div>
+    <div class="card">
+{{ two_factor }}
+      {{ codes(me.email) }}
+    </div>
+  </section>
+  <section class="setting" aria-labelledby="sessions-title">
+    <div>
+      <h2 id="sessions-title">Active sessions</h2>
+      <p>Devices currently signed in to your account. Sign out anything you don't recognise, then change your password.</p>
+    </div>
+    <div class="card" id="sessions" data-live="auth.sessions-changed">
+      <ul class="sessions">
+        @for s in sessions
+        <li class="session">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+          <div>
+            <strong>
+              {{ device(s.user_agent) }}
+              @if s.is_current(actor)
+              <span class="mark on">This device</span>
+              @end
+            </strong>
+            <p>
+              @if s.ip_address is .Some(ip)
+              {{ ip }} ·
+              @end
+              Active {{ venra.ago(s.last_seen_at ?? s.created_at) }} · Signed in {{ venra.day(s.created_at) }}
+            </p>
+          </div>
+          @if !s.is_current(actor)
+          <form action="/api/auth/sessions/{{ s.handle }}" method="post" data-method="delete"><button class="button" aria-label="Sign out {{ device(s.user_agent) }}">Sign out</button></form>
+          @end
+        </li>
+        @end
+      </ul>
+      <form class="actions" action="/api/auth/sessions/revoke-others" method="post">
+        @if sessions.len < 2
+        <p class="muted">Only this device is signed in.</p>
+        @end
+        <p class="error" data-error role="alert"></p>
+        <button class="button danger" disabled?="{{ sessions.len < 2 }}">Sign out other sessions</button>
+      </form>
+    </div>
+  </section>
+</div>
+@end
+@end
+
+@view state(since: Option<i64>, left: i64)
+@if since is .Some(at)
+<div class="state">
+  <span class="mark on">On</span>
+  <p>Enabled {{ venra.day(at) }} · <span class?="{{ venra.when(left <= 2, "few") }}">{{ app.words.count(left, "recovery code", "recovery codes") }} left</span></p>
+</div>
+<div class="actions">
+  <a class="button" href="/security?step=codes">New recovery codes</a>
+  <a class="button danger" href="/security?step=off">Turn off</a>
+</div>
+@else
+<div class="state"><span class="mark">Off</span><p>Your account is protected by your password only.</p></div>
+<div class="actions"><a class="primary" href="/security?step=setup">Set up two-factor</a></div>
+@end
+@end
+
+{{-- Each step ends by showing the part that `data-reveal` names, filled with what the answer holds. --}}
+@view start()
+<form class="step" action="/api/auth/two-factor/setup" method="post" data-reveal="scan">
+{{ password_step("Confirm your password to start setup.", "Continue", false) }}
+</form>
+<form class="step" id="scan" action="/api/auth/two-factor/enable" method="post" data-reveal="codes" hidden>
+  <div class="enroll">
+    <img data-value="qr" alt="QR code for your authenticator app" width="176" height="176">
+    <div>
+      <p><strong>1.</strong> Scan the QR code with your authenticator app.</p>
+      <p class="muted">Can't scan? Enter this key instead:</p>
+      <code class="secret" data-value="secret"></code>
+      <div class="field">
+        <label for="code"><strong>2.</strong> Enter the 6-digit code it shows.</label>
+        <input id="code" name="code" class="input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" required autofocus>
+        <p class="error" data-error="code" role="alert"></p>
+      </div>
+    </div>
+  </div>
+  <div class="actions">
+    <p class="error" data-error role="alert"></p>
+    <a class="button" href="/security">Cancel</a>
+    <button class="primary">Turn on</button>
+  </div>
+</form>
+@end
+
+@view renew()
+<form class="step" action="/api/auth/two-factor/recovery-codes" method="post" data-reveal="codes">
+{{ password_step("Confirm your password to replace your recovery codes. Old codes stop working.", "Generate new codes", false) }}
+</form>
+@end
+
+@view turn_off()
+<form class="step" action="/api/auth/two-factor/disable" method="post" data-then="/security">
+{{ password_step("Confirm your password to turn off two-factor authentication.", "Turn off", true) }}
+</form>
+@end
+
+@view password_step(question: str, action: str, danger: bool)
+<div class="field">
+  <label for="password">{{ question }}</label>
+  <input id="password" name="password" type="password" class="input" autocomplete="current-password" required autofocus>
+  <p class="error" data-error="password" role="alert"></p>
+</div>
+<div class="actions">
+  <p class="error" data-error role="alert"></p>
+  <a class="button" href="/security">Cancel</a>
+  <button class="primary {{ venra.when(danger, "danger") }}">{{ action }}</button>
+</div>
+@end
+
+@view codes(email: str)
+<div class="codes" id="codes" hidden>
+  <h3>Save your recovery codes</h3>
+  <p>Each code signs you in once if you lose your authenticator. They are shown only now.</p>
+  <ol data-each="recoveryCodes"><li></li></ol>
+  <div class="actions">
+    <button type="button" class="button" data-press="copy">Copy</button>
+    <button type="button" class="button" data-press="download" value="{{ email }}">Download .txt</button>
+    <a class="primary" href="/security">I saved them</a>
+  </div>
+</div>
+@end

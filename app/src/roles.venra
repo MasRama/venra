@@ -1,0 +1,154 @@
+@view list(me: venra.Viewer, entries: [Entry])
+@wrap app.layout.shell("Roles", "/roles", "Define role access and assign the permissions each role carries.", me)
+@slot actions
+@if me.may("roles.create")
+<a href="/roles/new" class="primary add">New role</a>
+@end
+@end
+<section class="window" id="list" data-live="auth.roles-changed auth.roles-editing" aria-labelledby="list-title">
+  <div class="window-bar">
+    <h2 id="list-title">Role directory</h2>
+    <span class="count">{{ app.words.count(entries.len.to_i64(), "role", "roles") }}</span>
+  </div>
+  <div class="scroll">
+    <table class="table wide">
+      <thead><tr><th scope="col">Role</th><th scope="col">Permissions</th><th scope="col">Users</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        @for entry in entries
+        {{ row(me, entry) }}
+        @end
+      </tbody>
+    </table>
+  </div>
+</section>
+@end
+@end
+
+@view row(me: venra.Viewer, entry: Entry)
+@let role = entry.role
+@let protected = role.slug == venra.ADMIN_ROLE
+<tr>
+  <td>
+    <div class="who top">
+      <span class="badge {{ venra.when(protected, "admin") }}" aria-hidden="true">{{ app.words.short(role.name) }}</span>
+      <div>
+        <strong>
+          {{ role.name }}
+          @if protected
+          <span class="chip admin tiny">Protected</span>
+          @end
+        </strong>
+        <small class="mono">{{ role.slug }}</small>
+        @if entry.editing.len() > 0
+        <span class="live">{{ entry.editing }} editing</span>
+        @end
+        @if role.description is .Some(text)
+        <small class="about">{{ text }}</small>
+        @end
+      </div>
+    </div>
+  </td>
+  <td>
+    @if entry.reach.len() == 0
+    <span class="muted">No permissions</span>
+    @else
+    <ul class="grants">
+      @for r in entry.reach
+      <li><strong>{{ r.label }}</strong><span class?="{{ venra.when(r.full, "full") }}">{{ if r.full { "Full access" } else { r.actions.clone() } }}</span></li>
+      @end
+    </ul>
+    @end
+  </td>
+  <td><span class="members"><b>{{ entry.members }}</b> {{ if entry.members == 1 { "user" } else { "users" } }}</span></td>
+  <td>
+    @if !protected
+    <div class="row-actions">
+      @if me.may("roles.edit")
+      <a class="button small" href="/roles/{{ role.id }}" aria-label="Edit {{ role.name }}">Edit</a>
+      @end
+      @if me.may("roles.delete")
+      <form action="/api/roles" method="post" data-method="delete" data-confirm="Delete {{ role.name }}? This cannot be undone.">
+        <input type="hidden" name="ids[]" value="{{ role.id }}">
+        <button class="button small danger" aria-label="Delete {{ role.name }}">Delete</button>
+      </form>
+      @end
+    </div>
+    @end
+  </td>
+</tr>
+@end
+
+@view create(me: venra.Viewer, groups: [Group])
+@wrap app.layout.shell("New role", "/roles", "Name the role and choose what its members can see and do.", me)
+<section class="sheet" aria-labelledby="form-title">
+  <div class="sheet-head">
+    <span class="badge large" aria-hidden="true">+</span>
+    <div><h2 id="form-title">Create role</h2></div>
+    <a href="/roles" class="close" aria-label="Close">×</a>
+  </div>
+  <form class="fields" action="/api/roles" method="post" data-then="/roles">
+    {{ fields("", "", "", [], groups, me.admin) }}
+    <p class="alert wrong all" data-error role="alert"></p>
+    <div class="sheet-foot all"><button class="primary">Create role</button><a href="/roles" class="plain">Cancel</a></div>
+  </form>
+</section>
+@end
+@end
+
+@view edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [Group], editing: str)
+@wrap app.layout.shell("Edit role", "/roles", "Changes reach everyone with this role at once.", me)
+<section class="sheet" aria-labelledby="form-title">
+  <div class="sheet-head">
+    <span class="badge large" aria-hidden="true">{{ app.words.short(role.name) }}</span>
+    <div><h2 id="form-title">{{ role.name }}</h2><p class="mono">{{ role.slug }}</p></div>
+    <a href="/roles" class="close" aria-label="Close">×</a>
+  </div>
+  {{ app.layout.also_editing("auth.roles-editing", editing, "role") }}
+  <form class="fields" id="role" action="/api/roles/{{ role.id }}" method="post" data-method="put" data-then="/roles" data-live="auth.roles-changed" data-editing="/api/roles/{{ role.id }}/editing">
+    <input type="hidden" name="revision" value="{{ role.revision }}" data-number>
+    <p class="alert said all" data-notice role="status"></p>
+    {{ fields(role.name, role.slug, role.description ?? "", granted, groups, me.admin) }}
+    <p class="alert wrong all" data-error role="alert"></p>
+    <div class="sheet-foot all"><button class="primary">Save changes</button><a href="/roles" class="plain">Cancel</a></div>
+  </form>
+</section>
+@end
+@end
+
+@view fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool)
+<div class="field">
+  <label for="name">Name</label>
+  <input id="name" name="name" class="input" value="{{ name }}" maxlength="100" autocomplete="off" required>
+  <p class="error" data-error="name" role="alert"></p>
+</div>
+<div class="field">
+  <label for="slug">Slug</label>
+  <input id="slug" name="slug" class="input mono" value="{{ slug }}" maxlength="100" autocomplete="off" spellcheck="false" required>
+  <p class="error" data-error="slug" role="alert"></p>
+</div>
+<div class="field all">
+  <label for="description">Description</label>
+  <textarea id="description" name="description" class="input" rows="3" maxlength="500">{{ description }}</textarea>
+  <p class="error" data-error="description" role="alert"></p>
+</div>
+{{-- Only administrators may hand out permissions, so others do not send any. --}}
+<fieldset class="field all" disabled?="{{ !may_grant }}">
+  <legend>Permissions</legend>
+  <p class="hint">{{ if may_grant { "Choose what members of this role can see and do." } else { "Only an administrator can change permissions." } }}</p>
+  <div class="groups">
+    @for group in groups
+    <fieldset class="group">
+      <legend class="sr-only">{{ app.words.phrase(group.resource) }}</legend>
+      <div class="group-head" aria-hidden="true"><span>{{ app.words.phrase(group.resource) }}</span><span class="count" data-ticked></span></div>
+      @for p in group.permissions
+      <label class="grant">
+        <input type="checkbox" name="permissions[]" value="{{ p.slug }}" checked?="{{ granted.contains(p.slug) }}">
+        <span>{{ p.name }}<small>{{ p.description }}</small></span>
+      </label>
+      @end
+    </fieldset>
+    @end
+  </div>
+  <p class="error" data-error="permissions" role="alert"></p>
+</fieldset>
+@end

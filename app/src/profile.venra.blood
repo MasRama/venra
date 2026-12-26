@@ -1,0 +1,24 @@
+// Made by `venra views` from src/profile.venra. Change that file, not this one.
+namespace app.profile
+
+pub fn show(me: venra.Viewer, account: venra.Account) -> venra.Html { // src/profile.venra:1
+    let venra_out = venra.Markup.new()
+    let venra_out1 = venra.Markup.new()
+    {
+        venra_out1.raw("<div class=\"settings\">\n  <section class=\"setting\" aria-labelledby=\"photo-title\">\n    <div>\n      <h2 id=\"photo-title\">Profile photo</h2>\n      <p>JPEG, PNG, GIF, or WebP up to 5MB.</p>\n    </div>\n    <div class=\"card\" id=\"photo\" data-live=\"users.changed\">\n      <form action=\"/api/assets/avatar\" method=\"post\" enctype=\"multipart/form-data\">\n        <input class=\"sr-only\" id=\"file\" name=\"file\" type=\"file\" accept=\"image/jpeg,image/png,image/gif,image/webp\" aria-label=\"Change profile photo\" data-autosubmit>\n        <div class=\"photo\">\n          <label class=\"portrait\" for=\"file\" title=\"Change profile photo\">")
+        venra_out1.put(app.layout.face(account.name, account.avatar)) // src/profile.venra:13
+        venra_out1.raw("</label>\n          <div><strong>")
+        venra_out1.put(account.name) // src/profile.venra:14
+        venra_out1.raw("</strong><small>")
+        venra_out1.put(account.email) // src/profile.venra:14
+        venra_out1.raw("</small></div>\n          <label class=\"button\" for=\"file\">Change profile photo</label>\n        </div>\n        <p class=\"error\" data-error role=\"alert\"></p>\n      </form>\n    </div>\n  </section>\n  <section class=\"setting\" aria-labelledby=\"personal-title\">\n    <div>\n      <h2 id=\"personal-title\">Personal information</h2>\n      <p>How your name and email appear across the app.</p>\n    </div>\n    <form class=\"card\" id=\"details\" action=\"/api/users/me\" method=\"post\" data-method=\"patch\" data-live=\"users.changed\">\n      <input type=\"hidden\" name=\"revision\" value=\"")
+        venra_out1.put(account.revision) // src/profile.venra:27
+        venra_out1.raw("\" data-number>\n      <div class=\"field\">\n        <label for=\"name\">Full name</label>\n        <input id=\"name\" name=\"name\" class=\"input\" value=\"")
+        venra_out1.put(account.name) // src/profile.venra:30
+        venra_out1.raw("\" autocomplete=\"name\" required>\n        <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n      </div>\n      <div class=\"field\">\n        <label for=\"email\">Email address</label>\n        <input id=\"email\" name=\"email\" type=\"email\" class=\"input\" value=\"")
+        venra_out1.put(account.email) // src/profile.venra:35
+        venra_out1.raw("\" autocomplete=\"email\" required>\n        <p class=\"error\" data-error=\"email\" role=\"alert\"></p>\n      </div>\n      <div class=\"actions\">\n        <p class=\"error\" data-error role=\"alert\"></p>\n        <p class=\"said\" data-notice role=\"status\"></p>\n        <button class=\"primary\">Save profile</button>\n      </div>\n    </form>\n  </section>\n  <section class=\"setting\" id=\"security\" aria-labelledby=\"security-title\">\n    <div>\n      <h2 id=\"security-title\">Change password</h2>\n      <p>Confirm your current password before choosing a new one. Your session stays active after the change.</p>\n    </div>\n    <form class=\"card\" action=\"/api/auth/change-password\" method=\"post\">\n      <div class=\"field\">\n        <label for=\"current_password\">Current password</label>\n        <input id=\"current_password\" name=\"current_password\" type=\"password\" class=\"input\" autocomplete=\"current-password\" required>\n        <p class=\"error\" data-error=\"current_password\" role=\"alert\"></p>\n      </div>\n      <div class=\"pair\">\n        <div class=\"field\">\n          <label for=\"new_password\">New password</label>\n          <input id=\"new_password\" name=\"new_password\" type=\"password\" class=\"input\" autocomplete=\"new-password\" required>\n          <p class=\"error\" data-error=\"new_password\" role=\"alert\"></p>\n        </div>\n        <div class=\"field\">\n          <label for=\"password_again\">Confirm new password</label>\n          <input id=\"password_again\" name=\"password_again\" type=\"password\" class=\"input\" autocomplete=\"new-password\" data-match=\"new_password\" required>\n          <p class=\"error\" data-error=\"password_again\" role=\"alert\"></p>\n        </div>\n      </div>\n      <div class=\"actions\">\n        <p class=\"error\" data-error role=\"alert\"></p>\n        <p class=\"said\" data-notice role=\"status\"></p>\n        <button class=\"primary\">Update password</button>\n      </div>\n    </form>\n  </section>\n</div>\n")
+    }
+    venra_out.put(app.layout.shell("Your profile", "/profile", "Keep your personal details, profile photo, and sign-in access up to date.", me, (move venra_out1).html())) // src/profile.venra:2
+    (move venra_out).html()
+}

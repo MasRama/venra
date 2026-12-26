@@ -2,6 +2,24 @@ namespace venra
 
 /// Served as `/venra.js`: sends forms to the API and keeps live parts of a page up to date.
 priv const BROWSER_SCRIPT: str = r##"const cookie = (name) => document.cookie.split('; ').find((c) => c.startsWith(`${name}=`))?.slice(name.length + 1) ?? '';
+document.cookie = `zone=${-new Date().getTimezoneOffset()}; path=/; max-age=31536000; samesite=lax`;
+
+/** Words this script adds to a page. `<html data-say-keep-mine="…">` replaces one. */
+const WORDS = {
+  broken: 'The server gave no usable answer.',
+  offline: 'The server cannot be reached. Try again.',
+  match: 'These do not match.',
+  theirs: 'Saved elsewhere:',
+  empty: 'empty',
+  useTheirs: 'Use theirs',
+  keepMine: 'Keep mine',
+  choose: 'Someone else changed the same field. Choose which version to keep.',
+  merged: 'Someone else saved this while you were editing. Their changes are merged in; check them and save again.',
+  followed: 'Updated with changes saved elsewhere.',
+  gone: 'This no longer exists.',
+  ended: 'Your session was ended. Sign in again to continue.',
+};
+const say = (word) => document.documentElement.dataset[`say${word[0].toUpperCase()}${word.slice(1)}`] ?? WORDS[word];
 
 /** The fields of a form as JSON. `tags[]` becomes a list; a checkbox without a value becomes true or false. */
 function fields(form, submitter) {
@@ -12,7 +30,8 @@ function fields(form, submitter) {
   }
   for (const input of form.elements) {
     if (!input.name || input.disabled) continue;
-    if (input.type === 'checkbox' && !input.hasAttribute('value')) out[input.name] = input.checked;
+    if (input.dataset.match) delete out[input.name];
+    else if (input.type === 'checkbox' && !input.hasAttribute('value')) out[input.name] = input.checked;
     else if (input.type === 'checkbox' && input.name.endsWith('[]')) out[input.name.slice(0, -2)] ??= [];
     else if (input.type === 'number' || 'number' in input.dataset) out[input.name] = input.value === '' ? null : Number(input.value);
   }
@@ -20,28 +39,34 @@ function fields(form, submitter) {
 }
 
 async function send(form, submitter) {
-  if (!cookie('csrf_token')) await fetch('/api/auth/csrf');
+  if (!cookie('csrf_token')) await fetch('/api/auth/csrf').catch(() => {});
   const files = form.enctype === 'multipart/form-data';
   const res = await fetch(form.getAttribute('action'), {
     method: (form.dataset.method ?? 'post').toUpperCase(),
     headers: { 'X-CSRF-Token': cookie('csrf_token'), ...(!files && { 'Content-Type': 'application/json' }) },
     body: files ? new FormData(form, submitter) : JSON.stringify(fields(form, submitter)),
-  });
-  const answer = await res.json().catch(() => ({ message: 'The server gave no usable answer.' }));
-  if (!res.ok) throw Object.assign(new Error(answer.message), { fields: answer.errors ?? {} });
-  return answer.data;
+  }).catch(() => { throw new Error(say('offline')); });
+  const answer = await res.json().catch(() => ({ message: say('broken') }));
+  if (!res.ok) throw Object.assign(new Error(answer.message), { code: answer.code, fields: answer.errors });
+  return answer;
+}
+
+/** Empties the places for messages in a form. */
+function quiet(form) {
+  for (const old of form.querySelectorAll('[data-error], [data-notice]')) old.textContent = '';
+  for (const old of form.querySelectorAll('[aria-invalid]')) old.removeAttribute('aria-invalid');
 }
 
 /** Puts each message beside its field, in `[data-error="<name>"]`, and the rest in `[data-error]`. */
-function explain(form, error) {
+function explain(form, { message, fields: wrong = {} }) {
   const rest = [];
-  for (const [name, messages] of Object.entries(error?.fields ?? {})) {
+  for (const [name, messages] of Object.entries(wrong)) {
     const place = form.querySelector(`[data-error="${CSS.escape(name)}"]`);
     const input = form.elements.namedItem(name);
     if (input instanceof Element) input.setAttribute('aria-invalid', 'true');
     if (place) place.textContent = messages[0]; else rest.push(messages[0]);
   }
-  if (error && !Object.keys(error.fields ?? {}).length) rest.push(error.message);
+  if (!Object.keys(wrong).length) rest.push(message);
   let place = form.querySelector('[data-error=""]');
   if (!place && rest.length) {
     place = document.createElement('p');
@@ -52,6 +77,23 @@ function explain(form, error) {
   if (place) place.textContent = rest.join(' ');
 }
 
+/** The place for messages that belong to no form. */
+const noticeBoard = () => [...document.querySelectorAll('[data-notice]')].find((place) => !place.closest('form'));
+
+function announce(message, form) {
+  const place = form?.querySelector('[data-notice]') ?? noticeBoard();
+  if (place) place.textContent = message;
+}
+
+const KEPT = 'venra.notice';
+/** Keeps a message for the page that opens next. */
+function keep(message) { try { sessionStorage.setItem(KEPT, message); } catch { /* Storage may be off. */ } }
+try {
+  const kept = sessionStorage.getItem(KEPT);
+  sessionStorage.removeItem(KEPT);
+  if (kept) (noticeBoard() ?? document.querySelector('[data-notice]') ?? {}).textContent = kept;
+} catch { /* Storage may be off. */ }
+
 /** Where to go after a form: `data-then-two-factor-required` when the answer says `twoFactorRequired`, else `data-then`. */
 function destination(form, data) {
   for (const [name, value] of Object.entries(data ?? {})) {
@@ -61,79 +103,302 @@ function destination(form, data) {
   return form.dataset.then;
 }
 
+/** Shows a part of the page that waits for an answer, and fills it: `[data-value]` with a value, `[data-each]` with a list. */
+function reveal(part, data) {
+  for (const place of part.querySelectorAll('[data-value]')) {
+    const value = data?.[place.dataset.value];
+    place.hidden = value == null;
+    if (!(place instanceof HTMLImageElement)) place.textContent = value ?? '';
+    else if (String(value).startsWith('data:image/')) place.src = value;
+  }
+  for (const list of part.querySelectorAll('[data-each]')) {
+    const row = list.firstElementChild;
+    list.replaceChildren(...(data?.[list.dataset.each] ?? []).map((value) => Object.assign(row.cloneNode(), { textContent: value })));
+  }
+  part.hidden = false;
+  const first = part.querySelector('[autofocus]') ?? part;
+  if (first === part) part.tabIndex = -1;
+  first.focus();
+}
+
 document.addEventListener('submit', async (event) => {
-  const form = event.target;
+  let form = event.target;
   if (event.defaultPrevented || !form.getAttribute('action')?.startsWith('/api/')) return;
   event.preventDefault();
-  if (form.ariaBusy === 'true' || (form.dataset.confirm && !confirm(form.dataset.confirm))) return;
+  if (form.ariaBusy === 'true') return;
+  quiet(form);
+  announce('');
+  const unequal = [...form.elements].filter((input) => input.dataset.match && input.value !== form.elements.namedItem(input.dataset.match)?.value);
+  if (unequal.length) return explain(form, { fields: Object.fromEntries(unequal.map((input) => [input.name, [say('match')]])) });
+  if (form.querySelector('[data-conflict]')) return explain(form, { message: say('choose') });
+  if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;
   form.ariaBusy = 'true';
-  for (const old of form.querySelectorAll('[data-error]')) old.textContent = '';
-  for (const old of form.querySelectorAll('[aria-invalid]')) old.removeAttribute('aria-invalid');
   try {
-    const then = destination(form, await send(form, event.submitter));
-    if (then) return location.assign(then);
-    form.reset();
+    const { message, data } = await send(form, event.submitter);
+    const then = destination(form, data);
+    if (then || (!form.dataset.reveal && !parts().length)) {
+      if (noticeBoard()) keep(message);
+      return then ? location.assign(then) : location.reload();
+    }
+    form.ariaBusy = null;
+    if (form.dataset.reveal) {
+      form.reset();
+      form.hidden = true;
+      return reveal(document.getElementById(form.dataset.reveal), data);
+    }
+    if (isLive(form)) settle(form); else form.reset();
     await refresh();
+    form = latest(form);
+    announce(message, form);
   } catch (error) {
+    form.ariaBusy = null;
+    if (error.code === 'STALE_REVISION' && isLive(form)) {
+      await refresh().catch(() => {});
+      form = latest(form);
+      error.message = say(form.querySelector('[data-conflict]') ? 'choose' : 'merged');
+      announce('', form);
+    }
     explain(form, error);
   } finally {
     form.ariaBusy = null;
   }
 });
 
+document.addEventListener('change', ({ target }) => {
+  if ('autosubmit' in target.dataset) target.form.requestSubmit();
+});
+
+const TIMES = { '': { dateStyle: 'medium', timeStyle: 'short' }, day: { dateStyle: 'medium' }, clock: { timeStyle: 'short' } };
 /** Shows the moments a page holds in the visitor's own time zone and language. */
 function localise(root) {
+  const language = document.documentElement.lang || undefined;
   for (const time of root.querySelectorAll('time[data-local]')) {
-    time.textContent = new Date(time.dateTime).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const at = new Date(time.dateTime);
+    const full = at.toLocaleString(language, TIMES['']);
+    if (time.dataset.local) time.title = full;
+    if (time.dataset.local !== 'ago') { time.textContent = at.toLocaleString(language, TIMES[time.dataset.local]); continue; }
+    const seconds = Math.min(0, Math.round((at - Date.now()) / 1000));
+    const [unit, length] = [['day', 86400], ['hour', 3600], ['minute', 60]].find(([, size]) => -seconds >= size) ?? ['second', 1];
+    time.textContent = new Intl.RelativeTimeFormat(language, { numeric: 'auto' }).format(unit === 'second' ? 0 : Math.round(seconds / length), unit);
   }
 }
-localise(document);
 
 const parts = () => [...document.querySelectorAll('[data-live][id]')];
+const isLive = (part) => 'live' in part.dataset && part.id !== '';
+/** The part that stands where `part` stood before an update. */
+const latest = (part) => (!part.isConnected && part.id && document.getElementById(part.id)) || part;
 /** Someone is typing in this part, so replacing it would lose their text. */
 const busy = (part) => part.contains(document.activeElement) && document.activeElement.matches('input, textarea, select, [contenteditable]');
+/** What the server sent for each part, to see whether it now sends something else. */
+const sent = new WeakMap(parts().map((part) => [part, part.outerHTML]));
+localise(document);
+setInterval(() => localise(document), 60_000);
+
+const ticks = (input) => input.type === 'checkbox' || input.type === 'radio';
+/** The fields of a form by name. Inputs that share a name are one field. */
+function byName(form) {
+  const out = new Map();
+  for (const input of form.elements) {
+    if (!input.name || !input.matches('input:not([type="submit"], [type="image"]), select, textarea')) continue;
+    if (!out.has(input.name)) out.set(input.name, []);
+    out.get(input.name).push(input);
+  }
+  return out;
+}
+
+/** What a field holds, or with `saved` what it held when the server sent it. */
+const values = (inputs, saved) => inputs.flatMap((input) => {
+  if (ticks(input)) return (saved ? input.defaultChecked : input.checked) ? [input.value] : [];
+  if (!input.options) return [saved ? input.defaultValue : input.value];
+  const on = [...input.options].filter((option) => (saved ? option.defaultSelected : option.selected));
+  return (on.length || input.multiple ? on : [...input.options].slice(0, 1)).map((option) => option.value);
+});
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+function fill(inputs, chosen) {
+  inputs.forEach((input, i) => {
+    if (ticks(input)) input.checked = chosen.includes(input.value);
+    else if (input.options) for (const option of input.options) option.selected = chosen.includes(option.value);
+    else if (input.type !== 'file') input.value = chosen[i] ?? input.value;
+  });
+}
+
+/** Treats what a form holds as saved. */
+function settle(form) {
+  for (const input of form.elements) {
+    if (ticks(input)) input.defaultChecked = input.checked;
+    else if (input.options) for (const option of input.options) option.defaultSelected = option.selected;
+    else if ('defaultValue' in input) input.defaultValue = input.value;
+  }
+}
+
+/** Asks which version of a field to keep. */
+function dispute(form, name, inputs, theirs) {
+  const note = document.createElement('div');
+  note.dataset.conflict = name;
+  note.setAttribute('role', 'group');
+  const value = document.createElement('strong');
+  value.textContent = theirs.join(', ') || say('empty');
+  const text = document.createElement('span');
+  text.append(`${say('theirs')} `, value);
+  note.append(text);
+  for (const [word, taken] of [['useTheirs', theirs], ['keepMine', null]]) {
+    const button = Object.assign(document.createElement('button'), { type: 'button', textContent: say(word) });
+    button.addEventListener('click', () => {
+      if (taken) fill(inputs, taken);
+      note.remove();
+      inputs[0].focus();
+      inputs[0].dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    note.append(button);
+  }
+  const place = form.querySelector(`[data-error="${CSS.escape(name.replace(/\[\]$/, ''))}"]`);
+  const last = inputs.at(-1);
+  if (place) place.before(note); else (last.closest('label') ?? last).after(note);
+}
+
+/**
+ * Carries what someone typed in `form` over to `fresh`, the same form with what is saved now. Fields they did not touch
+ * follow the saved version. Where both changed a field, the form asks.
+ */
+function merge(form, fresh) {
+  const before = byName(form);
+  let followed = false;
+  for (const [name, inputs] of byName(fresh)) {
+    const old = before.get(name);
+    if (!old) continue;
+    const [base, mine, theirs] = [values(old, true), values(old), values(inputs, true)];
+    const open = form.querySelector(`[data-conflict="${CSS.escape(name)}"]`);
+    if (same(mine, base)) {
+      followed ||= !same(base, theirs) && inputs[0].type !== 'hidden';
+      continue;
+    }
+    fill(inputs, mine);
+    if (inputs[0].type === 'file') inputs[0].files = old[0].files;
+    if (!same(mine, theirs) && (open || !same(base, theirs))) dispute(fresh, name, inputs, theirs);
+  }
+  for (const place of form.querySelectorAll('[data-error]')) {
+    const now = fresh.querySelector(`[data-error="${CSS.escape(place.dataset.error)}"]`);
+    if (now) now.textContent = place.textContent;
+  }
+  if (followed) announce(say('followed'), fresh);
+}
+
+/** The element in `fresh` that stands where `focus` stood in `part`. */
+function counterpart(focus, part, fresh) {
+  if (focus.id) return fresh.querySelector(`#${CSS.escape(focus.id)}`);
+  return part.elements && fresh.elements[[...part.elements].indexOf(focus)];
+}
+
+/** The page shows something deleted. A form keeps what was typed but cannot be sent. */
+function gone() {
+  const forms = parts().filter((part) => part instanceof HTMLFormElement);
+  if (!forms.length) return location.reload();
+  for (const form of forms) {
+    explain(form, { message: say('gone') });
+    for (const button of form.querySelectorAll('button:not([type="button"])')) button.disabled = true;
+  }
+}
 
 let asked = 0;
-/** Fetches this page again and replaces its live parts. A page without any is reloaded. */
-async function refresh() {
-  if (!parts().length) return location.reload();
-  const turn = ++asked;
+let ended = false;
+let newest;
+/** Fetches this page again and brings its live parts up to date. */
+function refresh() { return (newest = update(++asked)); }
+
+async function update(turn) {
   const res = await fetch(location.href, { cache: 'no-store' });
-  if (res.redirected) return location.assign(res.url);
-  if (!res.ok || turn !== asked) return;
+  if (turn !== asked) return newest;
+  if (res.redirected) {
+    if (ended) keep(say('ended'));
+    return location.assign(res.url);
+  }
+  if (res.status === 403) return location.reload();
+  if (res.status === 404) return gone();
+  if (!res.ok) return;
   const next = new DOMParser().parseFromString(await res.text(), 'text/html');
-  localise(next);
+  if (turn !== asked) return newest;
   for (const part of parts()) {
     const fresh = next.getElementById(part.id);
-    if (!fresh) continue;
+    const html = fresh?.outerHTML;
+    if (!fresh || html === sent.get(part)) continue;
+    const isForm = part instanceof HTMLFormElement;
+    // While a form is on its way, its answer brings the next update.
+    if (isForm && part.ariaBusy === 'true') continue;
+    if (!isForm && busy(part)) { part.addEventListener('focusout', soon, { once: true }); continue; }
+    const focus = part.contains(document.activeElement) && document.activeElement;
+    const [from, to] = [focus?.selectionStart, focus?.selectionEnd];
+    if (isForm) merge(part, fresh);
     // A part that took the focus below carries a tabindex the server does not know of.
     if (part.hasAttribute('tabindex')) fresh.tabIndex = part.tabIndex;
-    if (fresh.outerHTML === part.outerHTML) continue;
-    if (busy(part)) { part.addEventListener('focusout', soon, { once: true }); continue; }
-    const focus = part.contains(document.activeElement) && document.activeElement;
+    localise(fresh);
+    sent.set(fresh, html);
     part.replaceWith(fresh);
     if (!focus) continue;
-    const again = focus.id && document.getElementById(focus.id);
+    const again = counterpart(focus, part, fresh);
     if (!again) fresh.tabIndex = -1;
     (again || fresh).focus({ preventScroll: true });
+    // Fields such as `email` have no selection.
+    if (again && from != null) again.setSelectionRange(from, to);
   }
+  document.dispatchEvent(new Event('venra:update'));
 }
 
 let timer;
 function soon() {
   clearTimeout(timer);
-  timer = setTimeout(() => refresh().catch(() => {}), 80);
+  timer = setTimeout(async () => {
+    // A form on its way may be changing the session.
+    if (document.querySelector('form[aria-busy="true"]')) return soon();
+    await refresh().catch(() => {});
+    if (ended) setTimeout(follow, 2000);
+    ended = false;
+  }, 80);
 }
 
 const topics = new Set(parts().flatMap((part) => part.dataset.live.split(' ').filter(Boolean)));
-if (topics.size) {
-  const stream = new EventSource('/api/events');
+let stream;
+function listen() {
+  stream = new EventSource('/api/events');
   let dropped = false;
   for (const topic of topics) stream.addEventListener(topic, soon);
   stream.addEventListener('error', () => { dropped = true; });
   // Signals sent while the connection was down are lost, so look again once it is back.
   stream.addEventListener('stream.ready', () => { if (dropped) soon(); dropped = false; });
-  stream.addEventListener('stream.ended', () => { stream.close(); location.reload(); });
+  // The session is over, or was replaced by a new one after a password change.
+  stream.addEventListener('stream.ended', () => { hush(); ended = true; soon(); });
+}
+function hush() {
+  stream?.close();
+  stream = undefined;
+}
+/**
+ * Only the page someone looks at listens. Without HTTP/2 a browser opens six connections to a server at most,
+ * and pages in other tabs or kept for the back button would use them up.
+ */
+function follow() { if (topics.size && !stream && !document.hidden) listen(); }
+follow();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return hush();
+  if (!topics.size || stream) return;
+  follow();
+  soon();
+});
+addEventListener('pagehide', hush);
+addEventListener('pageshow', ({ persisted }) => {
+  if (!persisted || !topics.size) return;
+  follow();
+  soon();
+});
+
+/** Tells the others that this page has something open for editing. The server forgets it after 30 seconds. */
+const editing = document.querySelector('[data-editing]')?.dataset.editing;
+if (editing) {
+  const tell = (method) => fetch(editing, { method, keepalive: true, headers: { 'X-CSRF-Token': cookie('csrf_token') } }).catch(() => {});
+  tell('PUT');
+  setInterval(() => tell('PUT'), 10_000);
+  addEventListener('pagehide', () => tell('DELETE'));
+  addEventListener('pageshow', ({ persisted }) => { if (persisted) tell('PUT'); });
 }
 "##
 

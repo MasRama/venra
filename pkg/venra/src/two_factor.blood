@@ -22,7 +22,11 @@ priv fn two_factor_of(user: str) -> TwoFactor needs { sql.Db } fails { sql.Error
     }
 }
 
-priv fn codes_left(user: str) -> i64 needs { sql.Db } fails { sql.Error } {
+/// Since when `user` signs in with a second step, or nothing when they do not.
+pub fn two_factor_since(user: str) -> Option<i64> needs { sql.Db } fails { sql.Error } { two_factor_of(user)?.two_factor_enabled_at }
+
+/// Recovery codes `user` has not used yet.
+pub fn recovery_codes_left(user: str) -> i64 needs { sql.Db } fails { sql.Error } {
     sql"SELECT count(*) FROM two_factor_recovery_codes WHERE user_id = $user AND used_at IS NULL".scalar<i64>()?
 }
 
@@ -102,7 +106,7 @@ priv fn answer_challenge(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails {
 
     drop_challenge(mut c, id)?
     let facts = if code is .Some(_) { "{\"twoFactor\":\"authenticator\"}" } else {
-        "{\"twoFactor\":\"recovery-code\",\"recoveryCodesRemaining\":${codes_left(user_id)?}}"
+        "{\"twoFactor\":\"recovery-code\",\"recoveryCodesRemaining\":${recovery_codes_left(user_id)?}}"
     }
     sign_in(mut c, user, facts)?
     done_plain("Login successful")
@@ -115,7 +119,7 @@ priv fn two_factor_status(mut c: Ctx) -> Answer needs { sql.Db } fails { Refusal
     let status = Json.object()
     status.bool("enabled", on)
     status.maybe_int("enabledAt", state.two_factor_enabled_at)
-    status.int("recoveryCodesRemaining", if on { codes_left(me.id)? } else { 0 })
+    status.int("recoveryCodesRemaining", if on { recovery_codes_left(me.id)? } else { 0 })
     done("OK", "{\"twoFactor\":${(move status).done()}}")
 }
 
@@ -143,7 +147,9 @@ priv fn setup_two_factor(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails {
     let _ = sql"UPDATE users SET two_factor_pending_secret = $secret, updated_at = ${Runtime.now()} WHERE id = ${me.id}".exec()?
     let j = Json.object()
     j.text("secret", secret)
-    j.text("otpauthUrl", otpauth_url("Venra", me.email, secret))
+    let url = otpauth_url("Venra", me.email, secret)
+    j.text("otpauthUrl", url)
+    j.maybe_text("qr", qr_image(url))
     done("Scan the code with your authenticator app", (move j).done())
 }
 

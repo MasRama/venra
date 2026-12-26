@@ -1,4 +1,4 @@
-namespace app
+namespace app.activity
 
 priv const ACTIVITY_RECORDED: str = "activity.recorded"
 /// Most events one upkeep run deletes, so a backlog never holds up the database.
@@ -21,6 +21,7 @@ priv fn declare_activity(mut app: venra.App, days: str) {
     app.begin("activity")
     for m in activity_migrations() { app.migration(m.0, m.1) }
     app.permission("activity", "view", "View Activity", .Some("View application authentication and administration activity history"))
+    app.get("/activity", "show", .Permission { slug: "activity.view" })
     app.get("/api/activity", "list", .Permission { slug: "activity.view" })
     app.topic(ACTIVITY_RECORDED, .Some(.Permission { slug: "activity.view" }))
     app.task("retention", DAY_MS)
@@ -49,6 +50,24 @@ priv fn filled(value: Option<str>) -> Option<str> {
     match value { .Some(v) => if v.len() > 0 { .Some(v.clone()) } else { .None }, .None => .None }
 }
 
+/// Which events to show.
+priv struct Filter { action: Option<str>, actor: Option<str>, since: Option<i64>, until: Option<i64> }
+
+priv struct Found { events: Vec<Event>, total: i64 }
+
+priv fn find_events(f: Filter, page: i64, limit: i64) -> Found needs { sql.Db } fails { sql.Error } {
+    let rule = sql.join_queries([
+        sql"WHERE 1 = 1",
+        sql.opt(f.action, |v| sql" AND action = $v"),
+        sql.opt(f.actor, |v| sql" AND actor_id = $v"),
+        sql.opt(f.since, |v| sql" AND occurred_at >= $v"),
+        sql.opt(f.until, |v| sql" AND occurred_at <= $v"),
+    ], "")
+    let offset = (page - 1) * limit
+    let events = sql"SELECT id, action, resource, actor_id, target_id, target_label, metadata_json, occurred_at FROM activity_events $rule ORDER BY occurred_at DESC, id DESC LIMIT $limit OFFSET $offset".query_as<Event>()?
+    Found { events, total: sql"SELECT count(*) FROM activity_events $rule".scalar<i64>()? }
+}
+
 priv fn list_activity(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
     let filter = venra.TextRule { max: 120, max_message: "Filter must be at most 120 characters" }
     let form = venra.Input.blank()
@@ -59,18 +78,9 @@ priv fn list_activity(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.D
     let since = form.whole("from", c.ask("from"), 0)
     let until = form.whole("to", c.ask("to"), 0)
     form.check()?
-    let rule = sql.join_queries([
-        sql"WHERE 1 = 1",
-        sql.opt(action, |v| sql" AND action = $v"),
-        sql.opt(actor, |v| sql" AND actor_id = $v"),
-        sql.opt(since, |v| sql" AND occurred_at >= $v"),
-        sql.opt(until, |v| sql" AND occurred_at <= $v"),
-    ], "")
-    let offset = (page - 1) * limit
-    let events = sql"SELECT id, action, resource, actor_id, target_id, target_label, metadata_json, occurred_at FROM activity_events $rule ORDER BY occurred_at DESC, id DESC LIMIT $limit OFFSET $offset".query_as<Event>()?
-    let total = sql"SELECT count(*) FROM activity_events $rule".scalar<i64>()?
+    let found = find_events(Filter { action, actor, since, until }, page, limit)?
     let list = venra.Json.list()
-    for e in events { list.item(event_json(e)) }
+    for e in found.events { list.item(event_json(e)) }
     let actions = venra.Json.list()
     for a in venra.Runtime.app().activities {
         let one = venra.Json.object()
@@ -81,11 +91,106 @@ priv fn list_activity(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.D
     }
     let j = venra.Json.object()
     j.raw("activities", (move list).done())
-    j.int("total", total)
+    j.int("total", found.total)
     j.int("page", page)
     j.int("limit", limit)
     j.raw("actions", (move actions).done())
     venra.done("OK", (move j).done())
+}
+
+priv const PAGE_SIZE: i64 = 20
+
+/// The events of one day.
+priv struct Day { label: str, lines: Vec<Line> }
+
+/// An event the way the page shows it.
+priv struct Line { label: str, kind: str, at: i64, subject: str, actor: Option<str>, facts: Vec<(str, str)> }
+
+/// What the visitor filtered by, as they wrote it.
+priv struct Wanted { action: str, actor: str, since: str, until: str }
+
+priv fn is_filtered(w: Wanted) -> bool { w.action.len() + w.actor.len() + w.since.len() + w.until.len() > 0 }
+
+/// When the day `text` starts for someone `zone` minutes ahead of UTC.
+priv fn start_of(text: str, zone: i64) -> Option<i64> {
+    let date = try { std.time.parse_date(text)? } catch { _ => return .None }
+    .Some(std.time.days_from_civil(date) * DAY_MS - zone * 60_000)
+}
+
+/// The day `ms` falls on in the visitor's time zone, counted from 1970.
+priv fn day_of(ms: i64, zone: i64) -> i64 { std.num.max(ms + zone * 60_000, 0) / DAY_MS }
+
+priv fn day_label(day: i64, today: i64) -> str {
+    if day == today { return "Today" }
+    if day == today - 1 { return "Yesterday" }
+    let date = std.time.civil_from_days(std.num.clamp(day, 0, 2_000_000))
+    let number: u8 = date.day
+    "${std.time.weekday_long(std.time.weekday(date))}, $number ${std.time.month_long(date.month)} ${date.year}"
+}
+
+priv fn facts_of(e: Event) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let facts = std.json.Value.parse(e.metadata_json) ?? .Null
+    if facts is .Object { keys, values } {
+        for i in 0..keys.len() {
+            let text = match values[i] {
+                .Bool { value } => if value { "Yes" } else { "No" },
+                .Str { value } => value.clone(),
+                .Null => "None",
+                other => other.encode(),
+            }
+            out.push((app.words.phrase(app.words.apart(keys[i])), text))
+        }
+    }
+    out
+}
+
+priv fn line(e: Event) -> Line needs { venra.Runtime } {
+    // An older event, or one from a feature that is gone, has no label of its own.
+    let label = app.words.phrase(e.action)
+    let kind = "update"
+    for a in venra.Runtime.app().activities {
+        if a.action == e.action {
+            label = a.label.clone()
+            kind = a.kind.word()
+        }
+    }
+    let subject = match e.target_label { .Some(name) => name.clone(), .None => e.target_id.clone() ?? "Application" }
+    Line { label, kind, at: e.occurred_at, subject, actor: e.actor_id.clone(), facts: facts_of(e) }
+}
+
+priv fn show_activity(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.viewer()?
+    let zone = c.zone()
+    let wanted = Wanted { action: c.ask("action") ?? "", actor: c.ask("actorId") ?? "", since: c.ask("from") ?? "", until: c.ask("to") ?? "" }
+    let filter = Filter {
+        action: c.ask("action"),
+        actor: c.ask("actorId"),
+        since: start_of(wanted.since, zone),
+        until: match start_of(wanted.until, zone) { .Some(at) => .Some(at + DAY_MS - 1), .None => .None },
+    }
+    let number = c.count("page", 1, 1_000_000)
+    let found = find_events(filter, number, PAGE_SIZE)?
+    let last = std.num.max((found.total + PAGE_SIZE - 1) / PAGE_SIZE, 1)
+    if number > last {
+        number = last
+        found = find_events(filter, number, PAGE_SIZE)?
+    }
+    let today = day_of(venra.Runtime.now(), zone)
+    let days: Vec<Day> = []
+    let current: i64 = -1
+    for e in found.events {
+        let day = day_of(e.occurred_at, zone)
+        if day != current { days.push(Day { label: day_label(day, today), lines: [] }) }
+        current = day
+        let at = days.len() - 1
+        days[at].lines.push(line(e))
+    }
+    let query: str = ""
+    for part in [("action", wanted.action.clone()), ("actorId", wanted.actor.clone()), ("from", wanted.since.clone()), ("to", wanted.until.clone())] {
+        if part.1.len() > 0 { query = "$query&${part.0}=${app.words.in_address(part.1)}" }
+    }
+    venra.page(feed(me, days, found.total, wanted, venra.Runtime.app().activities, number, last, query))
 }
 
 priv fn record(a: venra.Activity) needs { venra.Runtime, sql.Db } fails { sql.Error, venra.Trouble } {
@@ -112,7 +217,7 @@ pub layer ActivityLog: venra.Feature needs { venra.Feature, venra.Runtime, sql.D
     }
     fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
         if c.feature != "activity" { return venra.Feature.handle(mut c)? }
-        list_activity(c)?
+        if c.route == "show" { show_activity(c)? } else { list_activity(c)? }
     }
     fn observe(activity: venra.Activity) fails { sql.Error, venra.Trouble } {
         venra.Feature.observe(activity)?

@@ -18,6 +18,8 @@ test "values are escaped, finished HTML is not" {
 
 test "a moment names its time for people and for programs" {
     assert moment(1_798_269_005_250).text() == "<time datetime=\"2026-12-26T07:10:05Z\" data-local>26 Dec 2026, 07:10 UTC</time>"
+    assert day(1_798_269_005_250).text() == "<time datetime=\"2026-12-26T07:10:05Z\" data-local=\"day\">26 Dec 2026</time>"
+    assert clock(1_798_269_005_250).text().contains(" data-local=\"clock\">07:10 UTC<")
 }
 
 test "an address cannot run a script" {

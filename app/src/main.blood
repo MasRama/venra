@@ -14,8 +14,11 @@ pub fn main() -> u8 {
                 venra.Runtime.Live(config, vars),
                 venra.Feature.Base,
                 venra.Auth(.Open),
-                app.Users,
-                app.ActivityLog,
+                app.users.Users,
+                app.activity.ActivityLog,
+                app.roles.RolePages,
+                app.security.Security,
+                app.pages.Pages,
             } { venra.run() }
         } catch {
             std.sys.IoError { .. } => 1,

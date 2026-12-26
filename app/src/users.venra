@@ -1,0 +1,201 @@
+@view list(me: venra.Viewer, entries: [Entry], total: i64, search: str, limit: i64, pager: venra.Html)
+@wrap app.layout.shell("Users", "/users", "Search accounts, manage access, and keep user records current.", me)
+@slot actions
+@if me.may("users.create")
+<a href="/users/new" class="primary add">New user</a>
+@end
+@end
+<form class="search" action="/users" role="search" aria-label="Find users">
+  <label class="search-text">
+    <span class="sr-only">Search by name or email</span>
+    <svg viewBox="0 0 20 20" fill="none" aria-hidden="true"><circle cx="9" cy="9" r="6" stroke="currentColor" stroke-width="1.8"/><path d="m13.5 13.5 3.5 3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    <input name="search" type="search" value="{{ search }}" placeholder="Search by name or email">
+  </label>
+  <label class="search-limit">
+    Per page
+    <select name="limit" data-autosubmit>
+      @for n in [5i64, 10, 25, 50]
+      <option selected?="{{ n == limit }}">{{ n }}</option>
+      @end
+    </select>
+  </label>
+  <button class="search-submit">Search</button>
+</form>
+<section class="window" id="list" data-live="users.changed users.editing auth.roles-changed" aria-labelledby="list-title">
+  <div class="window-bar">
+    <h2 id="list-title">User accounts</h2>
+    <span class="count">{{ app.words.count(total, "total user", "total users") }}</span>
+  </div>
+  @if entries.len == 0
+  <p class="empty">No users match this search.</p>
+  @else
+  <div class="scroll">
+    <table class="table">
+      <thead><tr><th scope="col">User</th><th scope="col">Roles</th><th scope="col">Actions</th></tr></thead>
+      <tbody>
+        @for entry in entries
+        {{ row(me, entry) }}
+        @end
+      </tbody>
+    </table>
+  </div>
+  {{ pager }}
+  @end
+</section>
+@end
+@end
+
+@view row(me: venra.Viewer, entry: Entry)
+@let user = entry.account
+@let may = reach(me, user.id, entry.roles.any({ r => r.slug == venra.ADMIN_ROLE }))
+<tr>
+  <td>
+    <div class="who">
+      {{ badge(user) }}
+      <div>
+        <strong>{{ user.name }}</strong>
+        <small>{{ user.email }}</small>
+        @if entry.editing.len() > 0
+        <span class="live">{{ entry.editing }} editing</span>
+        @end
+      </div>
+    </div>
+  </td>
+  <td>
+    <div class="chips">
+      @for role in entry.roles
+      <span class="chip {{ venra.when(role.slug == venra.ADMIN_ROLE, "admin") }}">{{ role.name }}</span>
+      @empty
+      <span class="muted">No roles</span>
+      @end
+    </div>
+  </td>
+  <td>
+    <div class="row-actions">
+      @if may.edit || may.reset
+      @let action = if may.edit { "Edit" } else { "Reset password" }
+      <a class="button small" href="/users/{{ user.id }}" aria-label="{{ action }}: {{ user.name }}">{{ action }}</a>
+      @end
+      @if may.delete
+      <form action="/api/users" method="post" data-method="delete" data-confirm="Delete {{ user.name }}? This cannot be undone.">
+        <input type="hidden" name="ids[]" value="{{ user.id }}">
+        <button class="button small danger" aria-label="Delete {{ user.name }}">Delete</button>
+      </form>
+      @end
+    </div>
+  </td>
+</tr>
+@end
+
+@view badge(user: venra.Account)
+<span class="badge" aria-hidden="true">
+  @if user.avatar is .Some(url)
+  <img src="{{ url }}" alt="">
+  @else
+  {{ app.words.short(user.name) }}
+  @end
+</span>
+@end
+
+@view create(me: venra.Viewer, choices: [venra.RoleRow])
+@wrap app.layout.shell("New user", "/users", "Open an account for someone. They can sign in right away.", me)
+<section class="sheet" aria-labelledby="form-title">
+  <div class="sheet-head">
+    <span class="badge large" aria-hidden="true">+</span>
+    <div><h2 id="form-title">Create user</h2></div>
+    <a href="/users" class="close" aria-label="Close">×</a>
+  </div>
+  <form class="fields" action="/api/users" method="post" data-then="/users">
+    <div class="field">
+      <label for="name">Name</label>
+      <input id="name" name="name" class="input" autocomplete="off" required autofocus>
+      <p class="error" data-error="name" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" class="input" autocomplete="off" required>
+      <p class="error" data-error="email" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" class="input" autocomplete="new-password" required>
+      <p class="hint">Required; use at least 8 characters.</p>
+      <p class="error" data-error="password" role="alert"></p>
+    </div>
+    {{ role_choices(choices, []) }}
+    <p class="alert wrong all" data-error role="alert"></p>
+    <div class="sheet-foot all"><button class="primary">Create user</button><a href="/users" class="plain">Cancel</a></div>
+  </form>
+</section>
+@end
+@end
+
+@view edit(me: venra.Viewer, user: venra.Account, may: Reach, choices: [venra.RoleRow], held: Vec<str>, editing: str)
+@let own = me.id == user.id
+@wrap app.layout.shell(if may.edit { "Edit user" } else { "Reset password" }, "/users", "Changes reach this account at once, wherever it is signed in.", me)
+<section class="sheet" aria-labelledby="form-title">
+  <div class="sheet-head">
+    <span class="badge large" aria-hidden="true">{{ app.words.short(user.name) }}</span>
+    <div><h2 id="form-title">{{ user.name }}</h2><p>{{ user.email }}</p></div>
+    <a href="/users" class="close" aria-label="Close">×</a>
+  </div>
+  {{ app.layout.also_editing("users.editing", editing, "account") }}
+  @if may.edit
+  <form class="fields" id="user" action="/api/users/{{ user.id }}" method="post" data-method="put" data-then="/users" data-live="users.changed" data-editing="/api/users/{{ user.id }}/editing">
+    <input type="hidden" name="revision" value="{{ user.revision }}" data-number>
+    <p class="alert said all" data-notice role="status"></p>
+    <div class="field">
+      <label for="name">Name</label>
+      <input id="name" name="name" class="input" value="{{ user.name }}" autocomplete="off" required>
+      <p class="error" data-error="name" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="email">Email</label>
+      <input id="email" name="email" type="email" class="input" value="{{ user.email }}" autocomplete="off" required disabled?="{{ !own && !me.admin }}">
+      @if !own && !me.admin
+      <p class="hint">Only an administrator can change what someone signs in with.</p>
+      @end
+      <p class="error" data-error="email" role="alert"></p>
+    </div>
+    {{ role_choices(choices, held) }}
+    @if own
+    <p class="hint all">Change your own password from <a href="/profile#security">Profile</a> so the current password can be verified.</p>
+    @end
+    <p class="alert wrong all" data-error role="alert"></p>
+    <div class="sheet-foot all"><button class="primary">Save changes</button><a href="/users" class="plain">Cancel</a></div>
+  </form>
+  @end
+  @if may.reset
+  <form class="field boxed" action="/api/users/{{ user.id }}/reset-password" method="post">
+    <label for="password">Reset password</label>
+    <div class="with-button">
+      <input id="password" name="password" type="password" class="input" autocomplete="new-password" placeholder="New password" required>
+      <button class="button">Reset password</button>
+    </div>
+    <p class="hint">Resetting revokes all active sessions for this account.</p>
+    <p class="error" data-error="password" role="alert"></p>
+    <p class="error" data-error role="alert"></p>
+    <p class="said" data-notice role="status"></p>
+  </form>
+  @end
+</section>
+@end
+@end
+
+{{-- Only administrators assign roles, so everyone else has no choices. --}}
+@view role_choices(choices: [venra.RoleRow], held: Vec<str>)
+@if choices.len > 0
+<fieldset class="field all">
+  <legend>Roles</legend>
+  <div class="chips">
+    @for role in choices
+    <label class="option">
+      <input type="checkbox" name="roles[]" value="{{ role.slug }}" checked?="{{ held.contains(role.slug) }}">
+      <span>{{ role.name }} <span class="mono">{{ role.slug }}</span></span>
+    </label>
+    @end
+  </div>
+  <p class="error" data-error="roles" role="alert"></p>
+</fieldset>
+@end
+@end

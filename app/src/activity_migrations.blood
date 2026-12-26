@@ -1,4 +1,4 @@
-namespace app
+namespace app.activity
 
 /// The feature's database changes, oldest first. Never edit one that has been released; add a new one.
 priv fn activity_migrations() -> Vec<(str, str)> {

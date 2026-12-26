@@ -1,4 +1,4 @@
-namespace app
+namespace app.users
 
 priv const USERS_CHANGED: str = "users.changed"
 priv const USERS_EDITING: str = "users.editing"
@@ -13,6 +13,10 @@ priv fn declare_users(mut app: venra.App) {
     app.permission("users", "edit", "Edit Users")
     app.permission("users", "reset-password", "Reset User Passwords", .Some("Reset another account password and revoke its active sessions"))
     app.permission("users", "delete", "Delete Users")
+    app.get("/users", "show-list", view.clone())
+    app.get("/users/new", "show-new", .Permission { slug: "users.create" })
+    app.get("/users/{id}", "show-one", view.clone())
+    app.get("/profile", "show-profile", .SignedIn)
     app.get("/api/users/me", "profile", .SignedIn)
     app.patch("/api/users/me", "update-profile", .SignedIn)
     app.get("/api/users/editing", "editing", view.clone())
@@ -242,8 +246,72 @@ priv fn delete_users(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sq
     venra.done("Users deleted", "{\"deleted\":$deleted}")
 }
 
+/// An account in the directory.
+priv struct Entry { account: venra.Account, roles: Vec<venra.RoleRow>, editing: str }
+
+/// What `me` may do with one account.
+priv struct Reach { edit: bool, reset: bool, delete: bool }
+
+/// Mirrors what the API refuses: administrators are for administrators only, and nobody resets or deletes their own account.
+priv fn reach(me: venra.Viewer, id: str, protected: bool) -> Reach {
+    let own = me.id == id
+    let within = me.admin || !protected
+    Reach {
+        edit: me.may("users.edit") && (own || within),
+        reset: me.may("users.reset-password") && !own && within,
+        delete: me.may("users.delete") && !own && within,
+    }
+}
+
+priv fn show_list(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.viewer()?
+    let limit = c.count("limit", 10, 100)
+    let search = c.ask("search") ?? ""
+    let found = venra.list_accounts(c.count("page", 1, 1_000_000), limit, search)?
+    let last = std.num.max((found.total + limit - 1) / limit, 1)
+    let number = std.num.min(c.count("page", 1, 1_000_000), last)
+    // Deleting accounts can leave a visitor past the last page.
+    if number < c.count("page", 1, 1_000_000) { found = venra.list_accounts(number, limit, search)? }
+    let known = venra.all_roles()?
+    let held = venra.roles_of_all(found.accounts.map({ a => a.id.clone() }))?
+    let entries: Vec<Entry> = []
+    for a in found.accounts {
+        let slugs = held.get_cloned_str(a.id) ?? []
+        entries.push(Entry {
+            account: a.clone(),
+            roles: [r.clone() for r in known if slugs.contains(r.slug)],
+            editing: venra.others_editing(USERS_EDITING, a.id, me.id),
+        })
+    }
+    let query = "&limit=$limit&search=${app.words.in_address(search)}"
+    venra.page(list(me, entries, found.total, search, limit, app.layout.pager("/users", query, number, last)))
+}
+
+priv fn show_one(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.viewer()?
+    let account = find_user(c.param(0))?
+    let roles = venra.roles_of(account.id)?
+    let may = reach(me, account.id, roles.contains(venra.ADMIN_ROLE))
+    if !may.edit && !may.reset { fail venra.forbidden() }
+    let choices: Vec<venra.RoleRow> = if me.admin { venra.all_roles()? } else { [] }
+    let editing = venra.others_editing(USERS_EDITING, account.id, me.id)
+    venra.page(edit(me, account, may, choices, roles, editing))
+}
+
 priv fn answer_users(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
     match c.route {
+        "show-list" => show_list(c)?,
+        "show-new" => {
+            let me = c.viewer()?
+            let choices: Vec<venra.RoleRow> = if me.admin { venra.all_roles()? } else { [] }
+            venra.page(create(me, choices))
+        }
+        "show-one" => show_one(c)?,
+        "show-profile" => {
+            let me = c.viewer()?
+            let account = find_user(me.id)?
+            venra.page(app.profile.show(me, account))
+        }
         "profile" => profile(mut c)?,
         "update-profile" => update_profile(mut c)?,
         "editing" => venra.done("OK", "{\"editing\":${venra.editing_json(USERS_EDITING)}}"),
