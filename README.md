@@ -1,0 +1,118 @@
+# Venra
+
+A web framework in [Blood](https://github.com/anomalyco/blood): accounts, roles, live updates and SQLite in one program.
+
+![Roles in the example application](docs/roles.png)
+
+> [!WARNING]
+> Experimental. Blood is pre-alpha and its cryptography is unaudited, so do not use Venra for real accounts.
+
+## Start an application
+
+You need Linux, Blood 0.0.23, Clang 16 or newer and lld. Build the `venra` command and put it on `PATH`:
+
+```sh
+git clone https://github.com/MasRama/venra
+cd venra
+blood build cli.main.main -o ~/.local/bin/venra
+```
+
+Then:
+
+```sh
+venra new shop
+cd shop
+venra make feature notes
+blood run app.main -- setup
+blood run app.main
+```
+
+`venra new` writes an application that has the framework as a dependency, on the same release as the command. `--framework <git address>@<tag or commit>` picks another version. `make feature` adds a table, two permissions, three routes, live updates and a test, and stacks the feature in `src/main.blood`. `venra doctor` checks code, settings, database and frontend.
+
+## A feature
+
+A feature is a layer. It declares what it adds and answers its own routes:
+
+```blood
+pub layer Notes: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        app.begin("notes")
+        app.permission("notes", "view", "View Notes")
+        app.get("/api/notes", "list", .Permission { slug: "notes.view" })
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "notes" { return venra.Feature.handle(mut c)? }
+        venra.done("OK", "[]")
+    }
+    ..
+}
+```
+
+A route without an access rule does not compile. A rule that names an undeclared permission stops the application at start.
+
+| Declare | What it does |
+| --- | --- |
+| `app.get`, `post`, `put`, `patch`, `delete` | A route and who may call it: `.Public`, `.SignedIn`, `.Permission`, `.PermissionOrSelf`, `.Administrator` |
+| `app.permission`, `app.role` | Permissions and roles, stored at start |
+| `app.migration` | A database change, applied once and in order |
+| `app.topic` | A live update signal, sent with `venra.publish` |
+| `app.activity` | An action for the activity log, sent with `c.report` |
+| `app.task` | Upkeep on an interval, run by `maintain` |
+
+`RouteOptions { sensitive, heavy, max_body }` adds the strict rate limit, a worker task or a larger body. `c.input()` reads and checks fields; `c.upload(name)` reads a file.
+
+Before a route runs, the framework has applied rate limits, CSRF, the session, the temporary password rule and the body limit.
+
+## Tests
+
+`venra.try_out()` prepares an application in memory. Requests then take the real way through router, checks and features:
+
+```blood
+venra.try_out()?
+let reader = venra.account_with("Reader", ["notes.view"])?
+assert reader.get("/api/notes")?.status == 200
+assert venra.visitor().get("/api/notes")?.status == 401
+```
+
+## The example application
+
+`app` has Users, Activity, avatars and a Vue frontend. Node is needed only to build that frontend:
+
+```sh
+npm --prefix app/frontend ci
+npm --prefix app/frontend run build
+cd app
+blood run app.main -- setup
+blood run app.main
+```
+
+Settings are in `app/.env.example`. The program also knows `migrate`, `backup`, `routes`, `doctor` and `help`.
+
+## Venra and Nara
+
+Venra began as a rewrite of [Nara](https://github.com/MasRama/nara), a TypeScript application kit. The API is the same: `tests/parity.sh` sends over 170 requests to both, in development and in production, and CI fails when an answer differs.
+
+Measured on one 12-core laptop with 64 connections:
+
+| | Nara on Node | Venra |
+| --- | ---: | ---: |
+| Home page | 7,040 req/s | 59,500 req/s |
+| Signed-in account | 2,911 req/s | 6,600 req/s |
+| 10 of 101 users | 2,492 req/s | 5,550 req/s |
+| Activity log | 2,913 req/s | 3,930 req/s |
+| Sign in | 76 req/s | 85 req/s |
+| Memory after load | 159 MB | 16.5 MB |
+| Start | 195 ms | 18 ms |
+
+`tests/bench.sh` repeats the measurement. Venra differs from Nara in these ways:
+
+- A Nara database does not open in Venra.
+- Avatars without transparency are stored as JPEG instead of WebP.
+- Logs go to standard output only.
+- The server listens on IPv4 only.
+- A fault that Blood cannot catch, such as an index out of bounds, ends the whole program. Run it under a supervisor.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md). Venra is under the [MIT License](LICENSE).
