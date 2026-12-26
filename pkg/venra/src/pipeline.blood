@@ -161,11 +161,17 @@ pub fn check_request(r: Incoming, length: u64) -> Pass needs { Runtime, sql.Db }
 }
 
 /// Refuses callers who do not meet the route's access rule.
-priv fn guard(route: Route, r: Incoming, actor: Option<Actor>) needs { sql.Db } fails { Refusal, sql.Error } {
+priv fn guard(route: Route, r: Incoming, actor: Option<Actor>) fails { Refusal } {
     if route.access is .Public { return }
     let .Some(a) = actor else { fail unauthorized() }
     let first = r.params.get_cloned(0) ?? ""
-    if !meets(a.id, route.access, first)? { fail forbidden() }
+    let allowed = match route.access {
+        .Public | .SignedIn => true,
+        .Permission { slug } => a.may(slug),
+        .PermissionOrSelf { slug } => a.id == first || a.may(slug),
+        .Administrator => a.admin,
+    }
+    if !allowed { fail forbidden() }
 }
 
 /// An answer on its way out. `stream` is set when the connection should become a live stream.
@@ -284,6 +290,7 @@ priv fn call_feature(r: Incoming, pass: Pass, route: Route) -> Outgoing needs { 
     try {
         guard(route, r, pass.actor)?
         let answer = Feature.handle(mut c)?
+        if answer.payload is .Stream && !route.stream { fail trouble("${route.path} answers with a stream: declare it with RouteOptions { stream: true }") }
         outgoing(answer, c)
     } catch {
         Refusal { status, code, message, errors, current, retry_after } => {

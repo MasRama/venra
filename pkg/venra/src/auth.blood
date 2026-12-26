@@ -134,7 +134,7 @@ priv fn current_user(mut c: Ctx) -> Answer needs { sql.Db } fails { Refusal, sql
     j.text("email", me.email)
     j.maybe_text("avatar", me.avatar)
     j.texts("roles", roles_of(me.id)?)
-    j.texts("permissions", permissions_of(me.id)?)
+    j.texts("permissions", me.permissions)
     j.bool("mustChangePassword", me.must_change_password)
     done("OK", "{\"user\":${(move j).done()}}")
 }
@@ -234,7 +234,7 @@ priv fn declare_auth(mut app: App, registration: Registration) needs { Runtime }
     app.post("/api/auth/two-factor/enable", "two-factor-enable", .SignedIn, sensitive)
     app.post("/api/auth/two-factor/disable", "two-factor-disable", .SignedIn, guess)
     app.post("/api/auth/two-factor/recovery-codes", "recovery-codes", .SignedIn, guess)
-    app.get("/api/events", "events", .SignedIn)
+    app.get("/api/events", "events", .SignedIn, RouteOptions { stream: true })
     app.topic("auth.account-changed", .None, true)
     app.topic("auth.sessions-changed", .None, true)
     app.task("expired-sessions", 3_600_000)

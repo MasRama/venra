@@ -7,9 +7,16 @@ pub struct Actor {
     pub email: str,
     pub avatar: Option<str>,
     pub must_change_password: bool,
+    /// Whether the account is an administrator.
+    pub admin: bool = false,
+    /// Slugs of everything its roles allow.
+    pub permissions: Vec<str> = [],
     /// The session id from the cookie.
     pub session: str,
 }
+
+/// Whether the account holds the permission `slug`, as it was when the request came. Administrators hold them all.
+pub fn Actor.may(a: Actor, slug: str) -> bool { a.admin || a.permissions.contains(slug) }
 
 /// The body of an answer.
 pub enum Payload {

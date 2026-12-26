@@ -15,9 +15,9 @@ pub fn Viewer.may(v: Viewer, slug: str) -> bool { v.admin || v.permissions.conta
 pub fn Viewer.permissions(v: Viewer) -> Vec<str> { v.permissions.clone() }
 
 /// The signed-in account with its permissions. Refuses with 401 when nobody is signed in.
-pub fn Ctx.viewer(c: Ctx) -> Viewer needs { sql.Db } fails { Refusal, sql.Error } {
+pub fn Ctx.viewer(c: Ctx) -> Viewer fails { Refusal } {
     let me = c.me()?
-    Viewer { admin: is_admin(me.id)?, permissions: permissions_of(me.id)?, id: me.id, name: me.name, email: me.email, avatar: me.avatar }
+    Viewer { admin: me.admin, permissions: me.permissions.clone(), id: me.id, name: me.name, email: me.email, avatar: me.avatar }
 }
 
 /// Answers with a page.

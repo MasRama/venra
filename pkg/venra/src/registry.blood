@@ -27,8 +27,13 @@ pub struct Route {
     pub access: Access,
     pub sensitive: bool,
     pub heavy: bool,
+    pub stream: bool,
     pub max_body: u64,
 }
+
+/// Whether a worker task answers the route. Reading routes run side by side on workers; the others
+/// run one at a time, unless they are heavy. A live stream has to be opened by the server's own task.
+pub fn Route.on_worker(r: Route) -> bool { (r.heavy || r.method == .Get) && !r.stream }
 
 /// The method as it is written in a request.
 pub fn method_word(method: http.Method) -> str {
@@ -48,8 +53,10 @@ pub fn method_word(method: http.Method) -> str {
 pub struct RouteOptions {
     /// Shares the strict rate limit for sign-in and other guessable actions.
     pub sensitive: bool = false,
-    /// Runs on a worker task, so slow work never holds up other visitors.
+    /// Runs on a worker task, so slow work never holds up other visitors. `GET` routes always do.
     pub heavy: bool = false,
+    /// Answers with `.Stream`: the connection stays open for live updates.
+    pub stream: bool = false,
     /// Largest body in bytes; `0` keeps the application's limit.
     pub max_body: u64 = 0,
 }
@@ -124,6 +131,7 @@ pub fn App.route(mut a: App, method: http.Method, path: str, name: str, move acc
         access: move access,
         sensitive: options.sensitive,
         heavy: options.heavy,
+        stream: options.stream,
         max_body: options.max_body,
     })
 }

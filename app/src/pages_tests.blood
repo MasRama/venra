@@ -64,3 +64,32 @@ test "pages offer only what the account may do, and show names as text" {
         assert admin.get("/users/${member.id}")?.body_text()?.contains("roles[]")
     }
 }
+
+test "an account holds what all its roles allow, until a role is taken away" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        app.users.Users,
+        app.activity.ActivityLog,
+        app.roles.RolePages,
+        app.security.Security,
+        Pages,
+    } {
+        venra.try_out()?
+        let first = venra.account_with("Wati", ["users.view", "users.reset-password"])?
+        let second = venra.account_with("Joko", ["roles.view", "users.view"])?
+        let _ = sql"UPDATE user_roles SET user_id = ${first.id} WHERE user_id = ${second.id}".exec()?
+        assert first.get("/api/auth/me")?.body_text()?.contains("\"permissions\":[\"roles.view\",\"users.reset-password\",\"users.view\"]")
+        assert first.get("/roles")?.status == 200
+        assert first.get("/activity")?.status == 403
+        assert second.get("/api/auth/me")?.body_text()?.contains("\"permissions\":[]")
+        assert second.get("/users")?.status == 403
+
+        let _ = sql"DELETE FROM user_roles WHERE user_id = ${first.id}".exec()?
+        assert first.get("/users")?.status == 403
+    }
+}
