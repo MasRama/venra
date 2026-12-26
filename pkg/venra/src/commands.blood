@@ -93,7 +93,7 @@ priv fn show_routes(app: App) needs { std.sys.Stdio } {
 }
 
 /// Checks what `serve` relies on; returns how many things are wrong.
-priv fn doctor(app: App) -> u64 needs { Runtime, sql.Db, std.sys.Fs, std.sys.Stdio } {
+priv fn doctor(app: App) -> u64 needs { Runtime, sql.Db, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     let config = Runtime.config()
     let wrong: u64 = 0
     say("ok     ${app.features.len()} features, ${app.routes.len()} routes, ${app.permissions.len()} permissions, ${app.migrations.len()} migrations")
@@ -111,12 +111,31 @@ priv fn doctor(app: App) -> u64 needs { Runtime, sql.Db, std.sys.Fs, std.sys.Std
         say("wrong  APP_URL is ${config.app_url}: sign-in cookies need https in production")
         wrong = wrong + 1
     }
+    let stuck = if behind == 0 { jobs_given_up() ?? 0 } else { 0 }
+    if stuck > 0 {
+        say("wrong  $stuck jobs failed $JOB_TRIES times: read their errors in _venra_jobs, then set attempts to 0 or delete them")
+        wrong = wrong + 1
+    }
+    if config.mail_url.len() == 0 { say("note   no MAIL_URL: ${if config.production() { "mail and forgotten passwords are off" } else { "mail goes to the log" }}") }
+    else if curl_runs() { say("ok     mail goes through curl to the server in MAIL_URL") } else {
+        say("wrong  mail needs the program curl, which is not installed")
+        wrong = wrong + 1
+    }
     wrong
+}
+
+priv fn curl_runs() -> bool needs { std.sys.Process } {
+    let c = std.sys.command("curl")
+    c.args = ["--version"]
+    try {
+        let _ = std.sys.Process.run(c)?
+        true
+    } catch { _ => false }
 }
 
 bundle Everything = {
     Feature, Runtime, sql.Db, http.SseHub, std.tasks.Tasks,
-    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env,
+    std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.Env, std.sys.Process,
 }
 
 priv fn perform(command: str) -> u8 needs { Everything, std.sys.Poll, std.os.Libc } fails { Trouble, sql.Error, std.sys.IoError } {

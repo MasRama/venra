@@ -9,8 +9,10 @@ priv fn declare(mut app: venra.App) {
 }
 
 /// Shows the step of signing in that comes next. Pages send visitors here when they have to sign in.
-priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
+priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime } {
     let next = venra.local_path(c.ask("next") ?? "/dashboard")
+    // A link from a message works for whoever opens it.
+    if c.ask("step") == .Some("reset") { return venra.page(reset(c.ask("token") ?? "")) }
     if c.actor is .Some(me) {
         if me.must_change_password { return venra.page(new_password(next)) }
         return c.go_to(next)
@@ -18,7 +20,8 @@ priv fn sign_in_page(mut c: venra.Ctx) -> venra.Answer {
     venra.page(match c.ask("step") ?? "" {
         "code" => code(next),
         "recovery" => recovery(next),
-        _ => sign_in(next),
+        "forgot" => forgot(),
+        _ => sign_in(next, venra.can_send_mail()),
     })
 }
 
@@ -28,7 +31,7 @@ priv fn register_page(mut c: venra.Ctx) -> venra.Answer {
 }
 
 /// The start page, signing in and the dashboard.
-pub layer Pages: venra.Feature needs { venra.Feature, sql.Db } {
+pub layer Pages: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
     fn declare(mut app: venra.App) {
         venra.Feature.declare(mut app)
         declare(mut app)

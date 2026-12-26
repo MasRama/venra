@@ -21,6 +21,9 @@ cp -r "$root/app/web" "$dir/web"
 (cd "$root" && blood run states.main) > "$dir/web/states.html"
 cd "$dir"
 export PORT="$port" DB_FILE="$dir/data.db" AUTH_RATE_LIMIT_MAX=200 RATE_LIMIT_MAX=5000 LOG_LEVEL=warn
+# The tests take the mail themselves.
+export MAIL_PORT="$((port + 1))"
+export MAIL_URL="smtp://localhost:$MAIL_PORT" MAIL_FROM="Venra <hello@venra.local>"
 export VENRA_ADMIN_EMAIL=admin@venra.local VENRA_ADMIN_PASSWORD=admin12345
 ./app setup > setup.log
 ./app > server.log 2>&1 &

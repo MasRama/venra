@@ -38,7 +38,7 @@ app.topic(<b>"notes.changed"</b>,
 </div>
 @end
 
-@view sign_in(next: str)
+@view sign_in(next: str, mail: bool)
 @wrap app.layout.auth("Sign in", "Welcome", "back.", "")
 <form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
   <p class="alert" data-notice role="status"></p>
@@ -51,7 +51,40 @@ app.topic(<b>"notes.changed"</b>,
   <p class="alert wrong" data-error role="alert"></p>
   <button class="submit">Sign in</button>
 </form>
+@if mail
+<p><a class="auth-quiet" href="/sign-in?step=forgot">Forgot your password?</a></p>
+@end
 <p class="auth-other">New to Venra? <a href="/register?next={{ next }}">Create an account</a></p>
+@end
+@end
+
+@view forgot()
+@wrap app.layout.auth("Forgot your password", "Choose a new", "password.", "Enter the email you sign in with. We send you a link that works for an hour.")
+<p class="alert" data-notice role="status"></p>
+<form action="/api/auth/forgot-password" method="post" data-then="/sign-in">
+  <div class="field">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
+    <p class="error" data-error="email" role="alert"></p>
+  </div>
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Send link</button>
+</form>
+<p class="auth-other">Remembered it? <a href="/sign-in">Sign in</a></p>
+@end
+@end
+
+@view reset(token: str)
+@wrap app.layout.auth("Choose a new password", "Choose a new", "password.", "Saving it signs you out on every device.")
+<p class="alert" data-notice role="status"></p>
+<form action="/api/auth/reset-password" method="post" data-then="/sign-in">
+  <input type="hidden" name="token" value="{{ token }}">
+  {{ secret("new_password", "New password", "new-password") }}
+  {{ secret("password_again", "Confirm new password", "new-password", .Some("new_password")) }}
+  <p class="alert wrong" data-error role="alert"></p>
+  <button class="submit">Save password</button>
+</form>
+<p class="auth-other">Link no longer works? <a href="/sign-in?step=forgot">Ask for a new one</a></p>
 @end
 @end
 

@@ -1,0 +1,94 @@
+namespace venra
+
+/// Work a feature does after the answer, such as sending something to another service.
+pub struct JobType { pub feature: str, pub name: str }
+
+/// A job tries this often, and then waits for someone to look at its error.
+priv const JOB_TRIES: i64 = 5
+/// A job that ends with the program is tried again after this long.
+priv const JOB_LEASE_MS: i64 = 600_000
+
+@derive(sql.Row)
+priv struct QueuedJob { id: i64, feature: str, name: str, data: str, attempts: i64 }
+
+/// Puts a declared job in line. `job` is `<feature>/<name>`, and `data` is what the feature's `work` receives.
+/// It survives a restart, and is tried again when it fails, so doing it twice must do no harm.
+pub fn enqueue(job: str, data: str, delay_ms: i64 = 0) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    for known in Runtime.app().jobs {
+        if "${known.feature}/${known.name}" == job { return put_in_line(known.feature, known.name, data, delay_ms)? }
+    }
+    fail trouble("No feature declares the job \"$job\"")
+}
+
+priv fn put_in_line(feature: str, name: str, data: str, delay_ms: i64) needs { Runtime, sql.Db } fails { sql.Error } {
+    let now = Runtime.now()
+    let _ = sql"INSERT INTO _venra_jobs (feature, name, data, run_at, created_at) VALUES ($feature, $name, $data, ${now + delay_ms}, $now)".exec()?
+}
+
+/// How long to wait after `tries` failures: one minute, then five, twenty-five and two hours.
+priv fn pause_after(tries: i64) -> i64 {
+    let minutes: i64 = 1
+    for _ in 1..tries { minutes = minutes * 5 }
+    minutes * 60_000
+}
+
+/// The next job that is due. Until it is done it counts as failed, so one that ends the program does not run for ever.
+priv fn next_job() -> Option<QueuedJob> needs { Runtime, sql.Db } fails { sql.Error } {
+    let now = Runtime.now()
+    let .Some(job) = sql"SELECT id, feature, name, data, attempts FROM _venra_jobs WHERE run_at <= $now AND attempts < $JOB_TRIES ORDER BY run_at, id LIMIT 1".query_opt<QueuedJob>()? else { return .None }
+    let _ = sql"UPDATE _venra_jobs SET attempts = attempts + 1, run_at = ${now + JOB_LEASE_MS}, error = 'The program ended during this job' WHERE id = ${job.id}".exec()?
+    .Some(job)
+}
+
+priv fn job_failed(job: QueuedJob, what: str) needs { Runtime, sql.Db } fails { sql.Error } {
+    let tries = job.attempts + 1
+    let _ = sql"UPDATE _venra_jobs SET error = $what, run_at = ${Runtime.now() + pause_after(tries)} WHERE id = ${job.id}".exec()?
+    let j = Json.object()
+    j.text("job", "${job.feature}/${job.name}")
+    j.int("tries", tries)
+    j.bool("givenUp", tries >= JOB_TRIES)
+    j.text("error", what)
+    Runtime.log(50, "Job failed", (move j).done())
+}
+
+priv fn do_job(job: QueuedJob) needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Process } fails { Trouble, sql.Error, std.sys.IoError } {
+    if job.feature == MAIL { return deliver(job.data)? }
+    Feature.work(job.feature, job.name, job.data)?
+}
+
+/// Does every job that is due. Returns how many there were.
+pub fn run_jobs() -> u64 needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Process } fails { sql.Error } {
+    let count: u64 = 0
+    while next_job()? is .Some(job) {
+        count = count + 1
+        let wrong: Option<str> = try {
+            do_job(job)?
+            .None
+        } catch {
+            Trouble { what } => .Some(what),
+            std.sys.IoError { path, kind } => .Some("Cannot use \"$path\": $kind"),
+            e => .Some("$e"),
+        }
+        match wrong {
+            .Some(what) => job_failed(job, what)?,
+            .None => { let _ = sql"DELETE FROM _venra_jobs WHERE id = ${job.id}".exec()? }
+        }
+    }
+    count
+}
+
+/// Does jobs as they come due, until `stop` closes.
+priv fn work_through(stop: std.sync.Channel<bool>) needs { Feature, Runtime, sql.Db, std.sys.Fs, std.sys.Process } {
+    loop {
+        let _ = run_jobs() ?? {
+            Runtime.log(50, "Jobs cannot be read", "{}")
+            0
+        }
+        if stop.recv_timeout(500_000_000) is .Err(.Closed) { break }
+    }
+}
+
+/// Jobs that were given up, for `doctor`.
+priv fn jobs_given_up() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT count(*) FROM _venra_jobs WHERE attempts >= $JOB_TRIES".scalar<i64>()?
+}

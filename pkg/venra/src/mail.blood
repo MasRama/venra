@@ -1,0 +1,169 @@
+namespace venra
+
+/// The feature that mail in line belongs to. It is part of the framework.
+priv const MAIL: str = "mail"
+
+/// A message to one person.
+@derive(std.Json)
+pub struct Mail {
+    pub to: str,
+    pub subject: str,
+    pub text: str,
+    /// The same message as HTML, such as `Html.text()` of a view. Mail programs show it instead of `text`.
+    pub html: Option<str> = .None,
+}
+
+/// Whether mail goes anywhere: to the server in `MAIL_URL`, or during development to the log.
+pub fn can_send_mail() -> bool needs { Runtime } {
+    let config = Runtime.config()
+    config.mail_url.len() > 0 || !config.production()
+}
+
+/// Puts a message in line. It is sent within a second, and tried again when the mail server does not take it.
+pub fn send_mail(mail: Mail) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    if !is_email(mail.to) || has_control(mail.to) { fail trouble("Cannot send mail to \"${mail.to}\"") }
+    if has_control(mail.subject) { fail trouble("The subject of a message must be one line") }
+    if !can_send_mail() { fail trouble("Set MAIL_URL and MAIL_FROM to send mail") }
+    put_in_line(MAIL, "send", std.json.encode(mail), 0)?
+}
+
+/// The messages that wait to be sent, oldest first. For tests.
+pub fn waiting_mail() -> Vec<Mail> needs { sql.Db } fails { sql.Error, Trouble } {
+    let out: Vec<Mail> = []
+    for row in sql"SELECT id, feature, name, data, attempts FROM _venra_jobs WHERE feature = $MAIL ORDER BY id".query_as<QueuedJob>()? { out.push(read_mail(row.data)?) }
+    out
+}
+
+priv fn read_mail(data: str) -> Mail fails { Trouble } {
+    std.json.decode<Mail>(data) ?? { fail trouble("Cannot read a message in line") }
+}
+
+/// Bytes in lines of 76 characters, as mail carries them.
+priv fn mail_body(text: str) -> str {
+    let bytes: [u8] = text
+    let whole = std.enc.base64_str(bytes, .Standard)
+    let out: str = ""
+    let at: u64 = 0
+    while at < whole.len() {
+        let end = std.num.min(at + 76, whole.len())
+        out.push(whole[at..end])
+        out.push("\r\n")
+        at = end
+    }
+    out
+}
+
+/// A header's text. Anything but plain ASCII is written as encoded words of at most 75 characters.
+priv fn mail_header(text: str) -> str {
+    let plain = true
+    let bytes: [u8] = text
+    for b in bytes { if b > 126 || b < 32 { plain = false } }
+    if plain && text.len() < 900 { return text.clone() }
+    let out: str = ""
+    let word: str = ""
+    for c in text.chars() {
+        if word.len() > 40 {
+            push_word(mut out, word)
+            word = ""
+        }
+        std.text.push_scalar(mut word, c)
+    }
+    push_word(mut out, word)
+    out
+}
+
+priv fn push_word(mut out: str, word: str) {
+    let bytes: [u8] = word
+    if out.len() > 0 { out.push("\r\n ") }
+    out.push("=?utf-8?B?${std.enc.base64_str(bytes, .Standard)}?=")
+}
+
+/// `Shop <hello@example.com>` as its name and address.
+priv fn mail_sender(from: str) -> (str, str) {
+    let at = std.text.find(from, "<") ?? { return ("", trimmed(from)) }
+    let address = std.text.strip_suffix(trimmed(from[at + 1..]), ">") ?? ""
+    (trimmed(from[0..at]), address)
+}
+
+priv fn mail_part(kind: str, text: str) -> str {
+    "Content-Type: $kind; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${mail_body(text)}"
+}
+
+/// The whole message as mail servers take it. `id` is unique.
+priv fn mail_message(mail: Mail, from: str, id: str, at: std.time.Timestamp) -> str {
+    let (name, address) = mail_sender(from)
+    let host = std.text.strip_prefix(address[std.text.find(address, "@") ?? 0..], "@") ?? "localhost"
+    let sender = if name.len() > 0 { "${mail_header(name)} <$address>" } else { address.clone() }
+    let date = std.time.utc(at)
+    let day = std.time.weekday_short(std.time.weekday(date.date))
+    let head = "From: $sender\r\nTo: ${mail.to}\r\nSubject: ${mail_header(mail.subject)}\r\nDate: $day, ${std.time.format_civil(date, "%d %b %Y %H:%M:%S")} +0000\r\nMessage-ID: <$id@$host>\r\nMIME-Version: 1.0\r\n"
+    match mail.html {
+        .None => "$head${mail_part("text/plain", mail.text)}",
+        .Some(html) => "${head}Content-Type: multipart/alternative; boundary=\"$id\"\r\n\r\n--$id\r\n${mail_part("text/plain", mail.text)}--$id\r\n${mail_part("text/html", html)}--$id--\r\n",
+    }
+}
+
+/// Whether `url` names this machine, where a server for trying mail out needs no encryption.
+priv fn on_this_machine(url: str) -> bool {
+    let rest = std.text.strip_prefix(url, "smtp://") ?? { return false }
+    let parts = rest.split("@")
+    let name = parts[parts.len() - 1].clone()
+    for own in ["localhost", "127.0.0.1"] { if name == own || name.starts_with("$own:") || name.starts_with("$own/") { return true } }
+    false
+}
+
+/// What curl reads to send the message in `file`. The password stands here and not on a command line, which others can see.
+priv fn curl_settings(url: str, sender: str, to: str, file: str) -> str {
+    let secure = if on_this_machine(url) { "" } else { "ssl-reqd\n" }
+    "url = \"$url\"\nmail-from = \"<$sender>\"\nmail-rcpt = \"<$to>\"\nupload-file = \"$file\"\n${secure}silent\nshow-error\nmax-time = 30\n"
+}
+
+priv fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.AtomicFile.create(path, 0o600)?
+    try { file.write_all(text)? } catch { e => {
+        (move file).abort()
+        fail e
+    } }
+    (move file).commit()?
+}
+
+/// Sends a message with curl, which speaks to every mail server and checks its certificate.
+priv fn deliver(data: str) needs { Runtime, std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let mail = read_mail(data)?
+    let config = Runtime.config()
+    if config.mail_url.len() == 0 {
+        Runtime.log(30, "Mail to ${mail.to}: ${mail.subject}\n${mail.text}", "{}")
+        return
+    }
+    let id = std.enc.hex_str(Runtime.random(16)?)
+    let folder = "${config.storage_dir}/mail"
+    std.sys.Fs.make_dir_all(folder)?
+    let message = "$folder/$id.eml"
+    let settings = "$folder/$id.conf"
+    defer {
+        std.sys.Fs.remove(message) ?? ()
+        std.sys.Fs.remove(settings) ?? ()
+    }
+    write_private(message, mail_message(mail, config.mail_from, id, std.time.Timestamp { ns: Runtime.now() * 1_000_000 }))?
+    write_private(settings, curl_settings(config.mail_url, mail_sender(config.mail_from).1, mail.to, message))?
+    let c = std.sys.command("curl")
+    c.args = ["-q", "--config", settings.clone()]
+    c.timeout_ns = 40_000_000_000
+    try { let _ = std.sys.Process.run(c)? } catch {
+        std.sys.Nonzero { output } => fail trouble("The mail server did not take the message: ${trimmed(output.stderr)}"),
+        std.sys.IoError { kind, .. } => fail trouble("Cannot run curl, which sends mail: $kind"),
+    }
+    Runtime.log(30, "Mail sent", "{\"to\":${quoted(mail.to)}}")
+}
+
+/// What is wrong with the mail settings, if anything.
+priv fn mail_problem(url: str, from: str) -> Option<str> {
+    if url.len() == 0 { return .None }
+    if !url.starts_with("smtps://") && !url.starts_with("smtp://") { return .Some("MAIL_URL: expected smtps://user:password@host:465 or smtp://user:password@host:587") }
+    for text in [url.clone(), from.clone()] {
+        if has_control(text) || text.contains("\"") || text.contains("\\") { return .Some("MAIL_URL and MAIL_FROM cannot hold quotes or backslashes; write them in the address as %22 and %5C") }
+    }
+    let address = mail_sender(from).1
+    if !is_email(address) { return .Some("MAIL_FROM: expected an address such as Shop <hello@example.com>") }
+    .None
+}

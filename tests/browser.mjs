@@ -1,6 +1,7 @@
 // Drives headless Chrome through the example application. Usage: node browser.mjs <address> <folder for Chrome's profile>
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { delimiter, join } from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -92,6 +93,28 @@ async function visitor() {
     },
   };
 }
+
+/** The messages that arrived at the mail server of these tests. */
+const letters = [];
+createServer((socket) => {
+  let said = '';
+  let letter = false;
+  const answer = (line) => socket.write(`${line}\r\n`);
+  answer('220 ready');
+  socket.on('error', () => {});
+  socket.on('data', (piece) => {
+    said += piece;
+    for (;;) {
+      const end = said.indexOf(letter ? '\r\n.\r\n' : '\r\n');
+      if (end < 0) return;
+      const part = said.slice(0, end);
+      said = said.slice(end + (letter ? 5 : 2));
+      if (letter) letters.push(part);
+      letter = !letter && /^DATA/i.test(part);
+      answer(letter ? '354 go on' : /^QUIT/i.test(part) ? '221 bye' : '250 ok');
+    }
+  });
+}).listen(process.env.MAIL_PORT, 'localhost');
 
 const tests = [];
 const test = (name, body) => tests.push([name, body]);
@@ -286,6 +309,29 @@ test('an update from the server leaves lists of the browser alone', async () => 
   assert.equal(await page.run('document.querySelectorAll("#tasks li").length'), 3);
   await page.click('#clear');
   assert.equal(await page.run('document.querySelector("#tasks ul").innerText'), 'Nothing left in Bandung');
+});
+
+test('a forgotten password is replaced through the link in a message', async () => {
+  const dewi = await visitor();
+  await dewi.open('/sign-in');
+  await dewi.click('a[href="/sign-in?step=forgot"]');
+  await dewi.until('document.querySelector("form[action$=forgot-password]")');
+  await dewi.type('[name=email]', 'dewi@venra.local');
+  await dewi.press('Enter', 'Enter', '\r');
+  await dewi.until('location.search === "" && document.querySelector("[data-notice]")?.textContent.includes("on its way")');
+  for (let i = 0; !letters.length && i < 100; i++) await wait(50);
+  const [head, body] = letters[0].split('\r\n\r\n');
+  assert.match(head, /^From: Venra <hello@venra\.local>\r\nTo: dewi@venra\.local\r\n/);
+  const link = Buffer.from(body, 'base64').toString().match(/http\S+token=\S+/)[0];
+  await dewi.open(link.slice(new URL(link).origin.length));
+  await dewi.type('[name=new_password]', 'password2');
+  await dewi.type('[name=password_again]', 'password2');
+  await dewi.press('Enter', 'Enter', '\r');
+  await dewi.until('location.search === "" && document.querySelector("[data-notice]")?.textContent.startsWith("Password saved")');
+  await dewi.type('[name=email]', 'dewi@venra.local');
+  await dewi.type('[name=password]', 'password2');
+  await dewi.press('Enter', 'Enter', '\r');
+  await dewi.until('location.pathname === "/dashboard"');
 });
 
 let failed = 0;
