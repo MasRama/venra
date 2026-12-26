@@ -102,7 +102,8 @@ priv fn doctor(app: App) -> u64 needs { Runtime, sql.Db, std.sys.Fs, std.sys.Std
         say("wrong  database ${config.db_file} misses $behind migrations: run migrate")
         wrong = wrong + 1
     }
-    if std.sys.Fs.exists("${config.web_dir}/index.html") ?? false { say("ok     frontend in ${config.web_dir}") } else {
+    if app.has_pages() { say("ok     pages come from the application") }
+    else if std.sys.Fs.exists("${config.web_dir}/index.html") ?? false { say("ok     frontend in ${config.web_dir}") } else {
         say("wrong  no index.html in ${config.web_dir}: put the frontend build there")
         wrong = wrong + 1
     }
@@ -136,7 +137,7 @@ priv fn perform(command: str) -> u8 needs { Everything, std.sys.Poll, std.os.Lib
         }
         _ => {
             let config = Runtime.config()
-            if config.production() && !std.sys.Fs.exists("${config.web_dir}/index.html")? {
+            if config.production() && !app.has_pages() && !std.sys.Fs.exists("${config.web_dir}/index.html")? {
                 fail trouble("The frontend is missing: no index.html in \"${config.web_dir}\".")
             }
             update_database(app)?
