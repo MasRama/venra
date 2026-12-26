@@ -28,14 +28,16 @@ Then:
 ```sh
 venra new shop
 cd shop
-venra make feature notes
+venra make feature products name price:number status:draft/ready notes:long:optional
 blood run app.main -- setup
 venra dev
 ```
 
 No Node, no bundler. `venra dev` builds, runs and reloads the browser after every change.
 
-`venra new` writes an application that has the framework as a dependency, on the same release as the command. `--framework <git address>@<tag or commit>` picks another version. `make feature` adds a table, two permissions, a page, an API, live updates and a test, and stacks the feature in `src/main.blood`. `venra doctor` checks code, views, settings, database and frontend.
+`venra new` writes an application that has the framework as a dependency, on the same release as the command. `--framework <git address>@<tag or commit>` picks another version. `make feature` writes a working feature you then edit: a table, two permissions, pages to find, add, change and delete items, an API and a test. Open pages follow along, and when two people change the same item, their changes are merged. Fields are `text`, `long`, `number`, `yes-no`, `date`, `email` or a choice such as `draft/ready`. `venra doctor` checks code, views, settings, database and frontend.
+
+A new application also has an `AGENTS.md`, so that a coding agent knows the commands, the rules and where Blood differs from other languages.
 
 ## A feature
 

@@ -111,6 +111,32 @@ priv fn is_uuid(text: str) -> bool {
     v >= 49 && v <= 56 && (r == 56 || r == 57 || r == 97 || r == 98)
 }
 
+priv fn digits(b: [u8]) -> i64 {
+    let n: i64 = 0
+    for c in b { n = n * 10 + (c - 48).to_i64() }
+    n
+}
+
+/// Whether `text` is a day that exists, written as `2027-01-31`.
+priv fn is_date(text: str) -> bool {
+    let b: [u8] = text
+    if b.len != 10 { return false }
+    for i in 0u64..10u64 {
+        if i == 4 || i == 7 { if b[i] != 45 { return false } }
+        else if b[i] < 48 || b[i] > 57 { return false }
+    }
+    let year = digits(b[0..4])
+    let month = digits(b[5..7])
+    let day = digits(b[8..10])
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+    let days = match month {
+        2 => if leap { 29 } else { 28 },
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+    month >= 1 && month <= 12 && day >= 1 && day <= days
+}
+
 priv fn matches_pattern(text: str, pattern: Pattern) -> bool {
     match pattern {
         .Any => true,
@@ -118,5 +144,6 @@ priv fn matches_pattern(text: str, pattern: Pattern) -> bool {
         .Slug => is_slug(text),
         .SixDigits => is_six_digits(text),
         .Uuid => is_uuid(text),
+        .Date => is_date(text),
     }
 }

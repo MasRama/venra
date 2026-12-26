@@ -15,6 +15,8 @@ priv fn app_files() -> Vec<(str, str)> {
         (".gitattributes", APP_ATTRIBUTES),
         (".vscode/settings.json", APP_EDITOR),
         ("README.md", APP_README),
+        ("AGENTS.md", APP_AGENTS),
+        ("CLAUDE.md", "@AGENTS.md\n"),
     ]
 }
 
@@ -116,10 +118,12 @@ An application on Venra for Blood. The framework is a dependency in `package.blo
 blood pkg fetch              # after a fresh clone
 blood run app.main -- setup  # database and first administrator
 venra dev                    # http://localhost:5555, built again after every change
-venra make feature notes     # a table, permissions, a page, an API and tests
+venra make feature products name price:number status:draft/ready notes:long:optional
 blood test
 venra doctor
 ```
+
+`make feature` writes a table, permissions, pages to find, add, change and delete items, an API and a test. `venra make feature` alone lists the kinds of fields.
 
 - `src/main.blood` stacks the features. `venra.Auth(.Closed)` allows no registration; `.Open` does.
 - `src/<feature>.blood` holds one feature. Each route names who may call it.
@@ -146,4 +150,52 @@ priv const APP_ATTRIBUTES: str = r##"*.venra linguist-language=HTML
 priv const APP_EDITOR: str = r##"{
   "files.associations": { "*.venra": "html" }
 }
+"##
+
+/// For coding agents: what they cannot guess, and nothing the compiler tells them anyway.
+priv const APP_AGENTS: str = r##"# {{title}}
+
+A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no JavaScript framework.
+
+## Commands
+
+| | |
+| --- | --- |
+| `venra make feature <name> <field>..` | Start here for anything with its own table. `venra make feature` alone lists the kinds of fields |
+| `venra views` | Turns the `.venra` files into Blood. Run it after changing one, before `blood check` |
+| `blood check` | Types, effects and routes. Takes seconds; run it after every change |
+| `blood test`, `blood test -k <text>` | All tests, or those whose name contains the text |
+| `venra doctor` | Code, settings and database together |
+| `venra dev` | Serves http://localhost:5555 and does not return. Leave it to the person, or run it in the background |
+
+## Where things go
+
+- `src/<feature>.blood` holds a feature: `declare` names its migrations, permissions and routes, `handle` answers them. `src/<feature>.venra` holds its pages, `src/<feature>_tests.blood` its tests.
+- `src/main.blood` stacks the features. One that is not listed there does not exist.
+- `src/layout.venra` is the frame of every page, `web/style.css` the only stylesheet.
+- `src/*.venra.blood` is written by `venra views`. Never edit it; do commit it.
+
+## Rules
+
+- Every route names who may call it: `.Public`, `.SignedIn`, `.Permission { slug }`, `.PermissionOrSelf { slug }` or `.Administrator`. Declare a permission before using it.
+- Never edit a migration that has been released. Add another one below it, with a later number.
+- Read input with `c.input()` and end with `form.check()?`, so every wrong field is reported at once.
+- Turn a visitor down with `fail venra.missing(..)`, `venra.forbidden()`, `venra.invalid(field, [..])` or `venra.refusal(status, code, message)`. `venra.trouble(..)` is for faults of the application; visitors see a plain 500.
+- Values in SQL go in as `sql".. WHERE id = $id"`, which binds them. Never build SQL from text.
+- After a change that others can see: `venra.publish("<feature>.changed")?`, and `data-live="<feature>.changed"` with an `id` on the part of the page that shows it.
+- Behaviour in the browser goes in the view with `@state`, not in a script. The security policy blocks inline scripts.
+- A test prepares the application with `venra.try_out()?` and sends requests as `venra.visitor()` or `venra.account_with("Name", ["<permission>"])?`.
+
+## Blood, where it differs from what you may expect
+
+- Parameters are borrowed. A value put into a struct or list is moved; use `.clone()` to keep it.
+- `let` is mutable, there is no `let mut`. The last expression is the result.
+- `fn f() -> T needs { sql.Db } fails { sql.Error }`: effects and failures are part of the signature. `f()?` passes a failure on, `f() ?? other` replaces it.
+- There is no null: `Option<T>` is `.Some(x)` or `.None`, tested with `if x is .Some(v)`.
+- `[a, b]` has a fixed size; write `let v: Vec<T> = [a, b]` for a list that grows.
+- `blood guide <topic>` explains the language, `blood show <name> --sig` a signature such as `venra.Input.text`, and `blood map --sig <package>` lists what a package offers.
+
+## More
+
+[How views work](https://github.com/MasRama/venra/blob/main/docs/views.md) and [the example application](https://github.com/MasRama/venra/tree/main/app).
 "##

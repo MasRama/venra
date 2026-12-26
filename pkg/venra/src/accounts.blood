@@ -47,7 +47,8 @@ pub fn email_taken(email: str) -> bool needs { sql.Db } fails { sql.Error } {
     sql"SELECT id FROM users WHERE email = $email COLLATE NOCASE LIMIT 1".scalar_opt<str>()? is .Some(_)
 }
 
-priv fn like_pattern(search: str) -> str {
+/// `search` as a pattern for `LIKE .. ESCAPE '!'` that finds it anywhere in a text.
+pub fn like_pattern(search: str) -> str {
     let out: str = "%"
     for c in search.chars() {
         if c == 33 || c == 37 || c == 95 { out.push("!") }

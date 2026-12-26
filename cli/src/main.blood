@@ -6,8 +6,10 @@ Usage: venra <command>
   new <folder> [--framework <git address>@<tag or commit>]
       Start an application on this release of the framework, or on the one you
       name. VENRA_FRAMEWORK can hold the address instead.
-  make feature <name>
-      Add a feature with a table, permissions, routes and tests.
+  make feature <name> [<field>..]
+      Add a feature: a table, permissions, pages to find, add, change and delete
+      items, an API and a test. For example:
+      venra make feature products name price:number status:draft/ready notes:long:optional
   views [--check]
       Turn the .venra templates in src into Blood. With --check, only report
       those that are out of date.
@@ -26,8 +28,8 @@ priv fn perform(args: Vec<str>) -> u8 needs { Machine } fails { cli.Problem, std
     match first {
         "new" => cli.create_app(cli.read_order(args, std.sys.Env.var_non_empty("VENRA_FRAMEWORK"))?)?,
         "make" => {
-            if args.len() != 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name>") }
-            cli.create_feature(args[2])?
+            if args.len() < 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name> [<field>..]\n\n${std.text.trim(cli.FIELD_HELP)}") }
+            cli.create_feature(args[2], args[3..])?
         }
         "views" => {
             if args.len() > 2 || (args.len() == 2 && args[1] != "--check") { fail cli.problem("Usage: venra views [--check]") }

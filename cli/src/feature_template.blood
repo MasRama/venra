@@ -3,81 +3,119 @@ namespace cli
 priv const FEATURE: str = r##"namespace app.{{snake}}
 
 priv const CHANGED: str = "{{name}}.changed"
-
+{{consts}}
 @derive(sql.Row)
-priv struct Item { id: str, title: str, created_at: i64 }
+priv struct Item {
+    id: str,
+{{members}}    revision: i64,
+    created_at: i64,
+}
 
 priv fn declare(mut app: venra.App) {
+    let view: venra.Access = .Permission { slug: "{{name}}.view" }
+    let manage: venra.Access = .Permission { slug: "{{name}}.manage" }
     app.begin("{{name}}")
     // Never edit a migration that has been released; add a new one below it.
     app.migration("{{stamp}}_create_{{snake}}.sql", r#"CREATE TABLE "{{snake}}" (
   id TEXT PRIMARY KEY,
-  title TEXT NOT NULL,
+{{columns}}  revision INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );"#)
     app.permission("{{name}}", "view", "View {{title}}")
     app.permission("{{name}}", "manage", "Manage {{title}}")
     app.activity("{{name}}.created", "{{title}}: created", .Create)
+    app.activity("{{name}}.updated", "{{title}}: updated", .Update)
     app.activity("{{name}}.deleted", "{{title}}: deleted", .Delete)
-    app.topic(CHANGED, .Some(.Permission { slug: "{{name}}.view" }))
-{{page_route}}    app.get("/api/{{name}}", "list", .Permission { slug: "{{name}}.view" })
-    app.post("/api/{{name}}", "create", .Permission { slug: "{{name}}.manage" })
-    app.delete("/api/{{name}}/{id}", "delete", .Permission { slug: "{{name}}.manage" })
+    app.topic(CHANGED, .Some(view.clone()))
+{{page_route}}    app.get("/api/{{name}}", "list", view.clone())
+    app.post("/api/{{name}}", "create", manage.clone())
+    app.get("/api/{{name}}/{id}", "read", view)
+    app.put("/api/{{name}}/{id}", "update", manage.clone())
+    app.delete("/api/{{name}}/{id}", "delete", manage)
 }
 
 priv fn item_json(item: Item) -> str {
     let j = venra.Json.object()
     j.text("id", item.id)
-    j.text("title", item.title)
-    j.int("createdAt", item.created_at)
+{{json}}    j.int("revision", item.revision)
+    j.int("created_at", item.created_at)
     (move j).done()
 }
 
-/// Newest first. `page` counts from 1.
-priv fn items(page: i64, limit: i64) -> Vec<Item> needs { sql.Db } fails { sql.Error } {
-    sql"SELECT id, title, created_at FROM \"{{snake}}\" ORDER BY created_at DESC, id DESC LIMIT $limit OFFSET ${(page - 1) * limit}".query_as<Item>()?
+/// The fields as someone filled them in, for a new item and for a changed one.
+priv fn filled_in(c: venra.Ctx, move id: str, revision: i64, created_at: i64) -> Item fails { venra.Refusal } {
+    let form = c.input()
+    let item = Item {
+        id,
+{{readings}}        revision,
+        created_at,
+    }
+    form.check()?
+    item
 }
 
-priv fn total() -> i64 needs { sql.Db } fails { sql.Error } { sql"SELECT count(*) FROM \"{{snake}}\"".scalar<i64>()? }
+priv struct Found { items: Vec<Item>, total: i64 }
+
+/// Newest first. `page` counts from 1.
+priv fn find(search: str, page: i64, limit: i64) -> Found needs { sql.Db } fails { sql.Error } {
+    let like = venra.like_pattern(search)
+    let filter = if search.len() == 0 { sql"" } else { sql"WHERE {{first}} LIKE $like ESCAPE '!'" }
+    Found {
+        items: sql"SELECT id, {{names}}revision, created_at FROM \"{{snake}}\" $filter ORDER BY created_at DESC, id DESC LIMIT $limit OFFSET ${(page - 1) * limit}".query_as<Item>()?,
+        total: sql"SELECT count(*) FROM \"{{snake}}\" $filter".scalar<i64>()?,
+    }
+}
+
+priv fn existing(id: str) -> Item needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    sql"SELECT id, {{names}}revision, created_at FROM \"{{snake}}\" WHERE id = $id".query_opt<Item>()? ?? { fail venra.missing("Not found") }
+}
 
 {{page_answer}}priv fn list(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { sql.Error } {
+    let found = find(c.ask("search") ?? "", c.count("page", 1, 1_000_000), c.count("limit", 20, 100))?
     let all = venra.Json.list()
-    for item in items(c.count("page", 1, 1_000_000), c.count("limit", 20, 100))? { all.item(item_json(item)) }
+    for item in found.items { all.item(item_json(item)) }
     let j = venra.Json.object()
     j.raw("items", (move all).done())
-    j.int("total", total()?)
+    j.int("total", found.total)
     venra.done("OK", (move j).done())
 }
 
 /// Tells the activity log and the browsers that are watching.
-priv fn changed(mut c: venra.Ctx, me: venra.Actor, action: str, item: Item) needs { venra.Runtime, sql.Db } fails { venra.Trouble, sql.Error } {
+priv fn changed(mut c: venra.Ctx, action: str, item: Item) needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
     c.report(venra.Activity {
         action: action.clone(),
         resource: "{{name}}",
-        actor: .Some(me.id.clone()),
+        actor: .Some(c.me()?.id),
         target: .Some(item.id.clone()),
-        label: .Some(item.title.clone()),
+        label: .Some(item.{{first}}.clone()),
     })
     venra.publish(CHANGED)?
 }
 
 priv fn create(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
-    let me = c.me()?
-    let form = c.input()
-    let title = form.text("title", venra.TextRule { min: 1, min_message: "Title is required", max: 200, label: "Title" })
-    form.check()?
-    let item = Item { id: venra.new_id()?, title, created_at: venra.Runtime.now() }
-    let _ = sql"INSERT INTO \"{{snake}}\" (id, title, created_at) VALUES (${item.id}, ${item.title}, ${item.created_at})".exec()?
-    changed(mut c, me, "{{name}}.created", item)?
+    let item = filled_in(c, venra.new_id()?, 1, venra.Runtime.now())?
+    let _ = sql"INSERT INTO \"{{snake}}\" (id, {{names}}revision, created_at) VALUES (${item.id}, {{values}}${item.revision}, ${item.created_at})".exec()?
+    changed(mut c, "{{name}}.created", item)?
     venra.done_with(201, "Created", item_json(item))
 }
 
+priv fn update(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let before = existing(c.param(0))?
+    let form = c.input()
+    let seen = form.positive("revision")
+    form.check()?
+    let item = filled_in(c, before.id.clone(), seen + 1, before.created_at)?
+    // Nothing is changed when someone else saved after this form was opened.
+    let saved = sql"UPDATE \"{{snake}}\" SET {{sets}}revision = ${item.revision} WHERE id = ${item.id} AND revision = $seen".exec()?
+    if saved == 0 { fail venra.stale("Someone else changed this since you opened it", item_json(existing(before.id)?)) }
+    changed(mut c, "{{name}}.updated", item)?
+    venra.done("Saved", item_json(item))
+}
+
 priv fn delete(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
-    let me = c.me()?
-    let id = c.param(0)
-    let .Some(item) = sql"SELECT id, title, created_at FROM \"{{snake}}\" WHERE id = $id".query_opt<Item>()? else { fail venra.missing("Not found") }
-    let _ = sql"DELETE FROM \"{{snake}}\" WHERE id = $id".exec()?
-    changed(mut c, me, "{{name}}.deleted", item)?
+    let item = existing(c.param(0))?
+    let _ = sql"DELETE FROM \"{{snake}}\" WHERE id = ${item.id}".exec()?
+    changed(mut c, "{{name}}.deleted", item)?
     venra.done_plain("Deleted")
 }
 
@@ -91,6 +129,8 @@ pub layer {{pascal}}: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db
         match c.route {
 {{page_match}}            "list" => list(c)?,
             "create" => create(mut c)?,
+            "read" => venra.done("OK", item_json(existing(c.param(0))?)),
+            "update" => update(mut c)?,
             _ => delete(mut c)?,
         }
     }
@@ -100,7 +140,7 @@ pub layer {{pascal}}: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db
 
 priv const FEATURE_TESTS: str = r##"namespace app.{{snake}}
 
-test "{{name}} can be created, listed and deleted by those who may" {
+test "{{name}} can be created, found, changed and deleted by those who may" {
     provide {
         std.sys.Host,
         sql.sqlite.Memory,
@@ -113,82 +153,132 @@ test "{{name}} can be created, listed and deleted by those who may" {
         venra.try_out()?
         let reader = venra.account_with("Reader", ["{{name}}.view"])?
         let editor = venra.account_with("Editor", ["{{name}}.view", "{{name}}.manage"])?
-        let first = "{\"title\":\"First\"}"
+        let first = "{{body}}"
+        let second = "{{changed}}"
 
         assert venra.visitor().get("/api/{{name}}")?.status == 401
         assert reader.send(.Post, "/api/{{name}}", first)?.status == 403
         assert editor.send(.Post, "/api/{{name}}", "{}")?.status == 422
         assert editor.send(.Post, "/api/{{name}}", first)?.status == 201
-        assert reader.get("/api/{{name}}")?.body_text()?.contains("First")
+        assert reader.get("/api/{{name}}?search=fir")?.body_text()?.contains("\"total\":1")
+        assert reader.get("/api/{{name}}?search=other")?.body_text()?.contains("\"total\":0")
 
-{{page_test}}        let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
+        let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
+{{page_test}}        assert reader.send(.Put, "/api/{{name}}/$id", second)?.status == 403
+        assert editor.send(.Put, "/api/{{name}}/$id", second)?.status == 200
+        // The same form again: it was opened before the change above.
+        assert editor.send(.Put, "/api/{{name}}/$id", second)?.status == 409
+        assert reader.get("/api/{{name}}/$id")?.body_text()?.contains("Second")
+
         assert reader.send(.Delete, "/api/{{name}}/$id")?.status == 403
         assert editor.send(.Delete, "/api/{{name}}/$id")?.status == 200
-        assert reader.get("/api/{{name}}")?.body_text()?.contains("\"total\":0")
+        assert reader.get("/api/{{name}}/$id")?.status == 404
     }
 }
 "##
 
 /// What a feature adds when the application has pages of its own: the text to look for, and what goes there.
 priv const FEATURE_PAGE: [(str, str); 4] = [
-    ("{{page_route}}", r#"    app.get("/{{name}}", "page", .Permission { slug: "{{name}}.view" })
+    ("{{page_route}}", r#"    app.get("/{{name}}", "page", view.clone())
+    app.get("/{{name}}/new", "new", manage.clone())
+    app.get("/{{name}}/{id}", "open", view.clone())
 "#),
-    ("{{page_answer}}", r#"priv fn show(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    ("{{page_answer}}", r#"priv fn show_list(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let search = c.ask("search") ?? ""
     let number = c.count("page", 1, 1_000_000)
-    venra.page(page(c.viewer()?, items(number, 20)?, number, (total()? + 19) / 20))
+    let found = find(search, number, 20)?
+    venra.page(page(c.viewer()?, found.items, search, number, (found.total + 19) / 20))
 }
 
+/// What the form for a new item starts with.
+priv fn blank() -> Item { Item { id: "", {{blanks}}revision: 1, created_at: 0 } }
+
 "#),
-    ("{{page_match}}", r#"            "page" => show(c)?,
+    ("{{page_match}}", r#"            "page" => show_list(c)?,
+            "new" => venra.page(form(c.viewer()?, blank())),
+            "open" => venra.page(form(c.viewer()?, existing(c.param(0))?)),
 "#),
     ("{{page_test}}", r#"        assert venra.visitor().get("/{{name}}")?.status == 401
-        assert reader.get("/{{name}}")?.body_text()?.contains("<span>First</span>")
-        assert !reader.get("/{{name}}")?.body_text()?.contains("data-method=\"delete\"")
-        assert editor.get("/{{name}}")?.body_text()?.contains("data-method=\"delete\"")
+        assert reader.get("/{{name}}")?.body_text()?.contains(">First</a>")
+        assert reader.get("/{{name}}/new")?.status == 403
+        assert editor.get("/{{name}}/new")?.status == 200
+        assert !reader.get("/{{name}}/$id")?.body_text()?.contains("<button>Save</button>")
+        assert editor.get("/{{name}}/$id")?.body_text()?.contains("<button>Save</button>")
 
 "#),
 ]
 
-priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], number: i64, last: i64)
+priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], search: str, number: i64, last: i64)
 @wrap app.layout.shell("{{title}}", me)
-<h1>{{title}}</h1>
-@if me.may("{{name}}.manage")
-<form action="/api/{{name}}" method="post" class="add">
-  <label>Title <input name="title" maxlength="200" autocomplete="off" required></label>
-  <button>Add</button>
-  <p data-error role="alert"></p>
+<div class="top">
+  <h1>{{title}}</h1>
+  @if me.may("{{name}}.manage")
+  <a class="button" href="/{{name}}/new">Add</a>
+  @end
+</div>
+<form class="find" action="/{{name}}" role="search" data-into="{{name}}">
+  <label>Find by {{first_lower}} <input name="search" type="search" value="{{ search }}" autocomplete="off" data-autosubmit></label>
 </form>
-@end
 {{-- Fetched again whenever someone changes {{name}}. --}}
 <section id="{{name}}" data-live="{{name}}.changed" aria-label="{{title}}">
-  @if items.len == 0
-  <p>Nothing here yet.</p>
+  @if items.len > 0
+  <div class="scroll">
+    <table>
+      <thead><tr>{{heads}}<th scope="col">Added</th></tr></thead>
+      <tbody>
+        @for item in items
+        <tr id="{{name}}-{{ item.id }}">
+          <td><a href="/{{name}}/{{ item.id }}">{{ item.{{first}} }}</a></td>
+{{cells}}          <td>{{ view.day(item.created_at) }}</td>
+        </tr>
+        @end
+      </tbody>
+    </table>
+  </div>
+  @elseif search != ""
+  <p>Nothing matches “{{ search }}”.</p>
   @else
-  <ul class="list">
-    @for item in items
-    <li id="{{name}}-{{ item.id }}">
-      <span>{{ item.title }}</span>
-      <small>{{ view.moment(item.created_at) }}</small>
-      @if me.may("{{name}}.manage")
-      <form action="/api/{{name}}/{{ item.id }}" method="post" data-method="delete" data-confirm="Delete {{ item.title }}?">
-        <button class="quiet" aria-label="Delete {{ item.title }}">Delete</button>
-      </form>
-      @end
-    </li>
-    @end
-  </ul>
+  <p>Nothing here yet.</p>
   @end
   @if last > 1
   <nav class="steps" aria-label="Pages">
     @if number > 1
-    <a href="/{{name}}?page={{ number - 1 }}" data-into="{{name}}">Newer</a>
+    <a href="/{{name}}?page={{ number - 1 }}&amp;search={{ search }}" data-into="{{name}}">Newer</a>
     @end
     @if number < last
-    <a href="/{{name}}?page={{ number + 1 }}" data-into="{{name}}">Older</a>
+    <a href="/{{name}}?page={{ number + 1 }}&amp;search={{ search }}" data-into="{{name}}">Older</a>
     @end
   </nav>
   @end
 </section>
+@end
+@end
+
+{{-- For a new item, which has no id yet, and for one that exists. What two people change at the same time is merged. --}}
+@view form(me: venra.Viewer, item: Item)
+@let new = item.id == ""
+@let title = if new { "Add to {{title}}" } else { item.{{first}}.clone() }
+@let action = if new { "/api/{{name}}" } else { "/api/{{name}}/${item.id}" }
+@wrap app.layout.shell(title, me)
+<h1>{{ title }}</h1>
+<form id="item" action="{{ action }}" method="post" data-method="{{ if new { "post" } else { "put" } }}" data-then="/{{name}}" data-live?="{{ view.when(!new, "{{name}}.changed") }}">
+  <input type="hidden" name="revision" value="{{ item.revision }}" data-number>
+  <p data-notice role="status"></p>
+  <fieldset disabled?="{{ !me.may("{{name}}.manage") }}">
+{{controls}}  </fieldset>
+  <p data-error role="alert"></p>
+  <div class="actions">
+    @if me.may("{{name}}.manage")
+    <button>Save</button>
+    @end
+    <a href="/{{name}}">Back to {{title}}</a>
+  </div>
+</form>
+@if !new && me.may("{{name}}.manage")
+<form action="{{ action }}" method="post" data-method="delete" data-then="/{{name}}" data-confirm="Delete {{ title }}?">
+  <button class="quiet">Delete</button>
+</form>
+@end
 @end
 @end
 "##

@@ -23,7 +23,8 @@ cd "$dir"
 ./venra new shop --framework "file://$root@$commit"
 cd shop
 ../venra make feature notes
-../venra make feature stock-items
+../venra make feature stock-items name price:number status:draft/ready active:yes-no due-date:date \
+    contact:email:optional notes:long:optional amount:number:optional grade:a/b:optional ends:date:optional
 if ../venra make feature notes 2>/dev/null; then echo "An existing feature was overwritten" >&2; exit 1; fi
 ../venra views --check
 blood check
