@@ -39,13 +39,13 @@ priv fn store_codes(tx: sql.Tx, user: str, codes: [str], ids: [str], now: i64) n
 }
 
 /// Starts the second sign-in step when the account has two-factor on. Returns whether it does.
-priv fn begin_challenge(mut c: Ctx, user: str) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+priv fn begin_challenge(mut c: Ctx, user: str, remember: bool) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     if two_factor_of(user)?.two_factor_enabled_at is .None { return false }
     let id = new_id()?
     let now = Runtime.now()
     sql.tx_write(|mut tx: sql.Tx| -> () {
         let _ = tx.exec(sql"DELETE FROM two_factor_challenges WHERE user_id = $user")?
-        let _ = tx.exec(sql"INSERT INTO two_factor_challenges (id, user_id, user_agent, ip_address, attempts, expires_at, created_at) VALUES ($id, $user, ${c.user_agent}, ${c.ip}, 0, ${now + CHALLENGE_MS}, $now)")?
+        let _ = tx.exec(sql"INSERT INTO two_factor_challenges (id, user_id, user_agent, ip_address, attempts, remember, expires_at, created_at) VALUES ($id, $user, ${c.user_agent}, ${c.ip}, 0, $remember, ${now + CHALLENGE_MS}, $now)")?
     })?
     c.set_cookie(CHALLENGE_COOKIE, id, CHALLENGE_PATH, (CHALLENGE_MS / 1000).to_u64())
     true
@@ -104,11 +104,12 @@ priv fn answer_challenge(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails {
         fail refusal(401, "INVALID_TWO_FACTOR_CODE", "Invalid authentication code")
     }
 
+    let remember = sql"SELECT remember = 1 FROM two_factor_challenges WHERE id = $id".scalar_opt<bool>()? ?? false
     drop_challenge(mut c, id)?
     let facts = if code is .Some(_) { "{\"twoFactor\":\"authenticator\"}" } else {
         "{\"twoFactor\":\"recovery-code\",\"recoveryCodesRemaining\":${recovery_codes_left(user_id)?}}"
     }
-    sign_in(mut c, user, facts)?
+    sign_in(mut c, user, facts, remember)?
     done_plain("Login successful")
 }
 

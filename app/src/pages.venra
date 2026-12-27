@@ -48,6 +48,7 @@ app.topic(<b>"notes.changed"</b>,
     <p class="error" data-error="email" role="alert"></p>
   </div>
   {{ secret("password", "Password", "current-password") }}
+  <label class="remember"><input type="checkbox" name="remember"> Remember me for 30 days</label>
   <p class="alert wrong" data-error role="alert"></p>
   <button class="submit">Sign in</button>
 </form>

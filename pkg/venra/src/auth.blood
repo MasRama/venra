@@ -25,23 +25,32 @@ priv fn report_as(mut c: Ctx, id: str, name: str, action: str, metadata: str) {
 
 priv fn report_self(mut c: Ctx, me: Actor, action: str, metadata: str) { report_as(mut c, me.id, me.name, action, metadata) }
 
-priv fn set_session(mut c: Ctx, session: str) needs { Runtime } {
-    c.set_cookie(SESSION_COOKIE, session, "/", (SESSION_MS / 1000).to_u64())
+/// Gives this browser a session of `user`: for a day, or for 30 days when it is to be remembered.
+priv fn give_session(mut c: Ctx, user: str, remember: bool) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+    let session = start_session(user, c.ip, c.user_agent, remember)?
+    c.set_cookie(SESSION_COOKIE, session, "/", (session_ms(remember) / 1000).to_u64())
+}
+
+/// Whether this browser is signed in for 30 days. Ask before you end its session, to sign it in again the same way.
+pub fn is_remembered(c: Ctx) -> bool needs { sql.Db } fails { sql.Error } {
+    let session = c.cookie(SESSION_COOKIE) ?? ""
+    sql"SELECT expires_at - created_at > $SESSION_MS FROM sessions WHERE id = $session".scalar_opt<bool>()? ?? false
 }
 
 /// Replaces any current session with a new one and reports the sign-in.
-priv fn sign_in(mut c: Ctx, user: StoredUser, facts: str) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+priv fn sign_in(mut c: Ctx, user: StoredUser, facts: str, remember: bool) needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     end_session(c.cookie(SESSION_COOKIE) ?? "")?
-    set_session(mut c, start_session(user.id, c.ip, c.user_agent)?)
+    give_session(mut c, user.id, remember)?
     Runtime.log(30, "Auth: login_success", "{\"userId\":${quoted(user.id)}}")
     report_as(mut c, user.id, user.name, "auth.login", facts)
 }
 
 /// Signs an account in because another service vouches for it, such as Google. Asks for no password
-/// and no second factor, so call it only after that service has answered. False without such an account.
-pub fn sign_in_as(mut c: Ctx, id: str) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
+/// and no second factor, so call it only after that service has answered. Lasts a day, or 30 days
+/// with `remember`. False without such an account.
+pub fn sign_in_as(mut c: Ctx, id: str, remember: bool = false) -> bool needs { Runtime, sql.Db } fails { sql.Error, Trouble } {
     let .Some(user) = user_by_id(id)? else { return false }
-    sign_in(mut c, user, "{}")?
+    sign_in(mut c, user, "{}", remember)?
     true
 }
 
@@ -67,7 +76,7 @@ priv fn register(mut c: Ctx, role: str) -> Answer needs { Runtime, sql.Db } fail
         roles = .Some([id])
     }
     let .Some(user) = create_account(name, email, hash, roles)? else { fail duplicate_email() }
-    set_session(mut c, start_session(user.id, c.ip, c.user_agent)?)
+    give_session(mut c, user.id, false)?
     Runtime.log(30, "Auth: registration_success", "{\"userId\":${quoted(user.id)}}")
     report_as(mut c, user.id, user.name, "auth.registered", "{}")
     let j = Json.object()
@@ -96,6 +105,7 @@ priv fn login(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, T
     let form = c.input()
     let email = form.text("email", email_rule())
     let password = form.text("password", TextRule { min: 1, min_message: "Password is required", trim: false })
+    let remember = form.flag("remember")
     form.check()?
     let wait = Runtime.locked_for(email, c.ip)
     if wait > 0 {
@@ -108,11 +118,11 @@ priv fn login(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { Refusal, T
     let .Some(user) = found else { fail wrong_login(email, c.ip) }
     if !correct { fail wrong_login(email, c.ip) }
     Runtime.login_passed(email)
-    if begin_challenge(mut c, user.id)? {
+    if begin_challenge(mut c, user.id, remember)? {
         Runtime.log(30, "Auth: login_two_factor_required", "{\"userId\":${quoted(user.id)}}")
         return done("Two-factor code required", "{\"twoFactorRequired\":true}")
     }
-    sign_in(mut c, user, "{}")?
+    sign_in(mut c, user, "{}", remember)?
     done("Login successful", "{\"twoFactorRequired\":false}")
 }
 
@@ -132,12 +142,13 @@ priv fn change_password(mut c: Ctx) -> Answer needs { Runtime, sql.Db } fails { 
     if stored is .None { fail missing("User not found") }
     if !password_matches(current, stored) { fail refusal(400, "INVALID_PASSWORD", "Current password is incorrect") }
     let hash = hash_password(next)?
+    let remember = is_remembered(c)?
     let now = Runtime.now()
     sql.tx_write(|mut tx: sql.Tx| -> () {
         let _ = tx.exec(sql"UPDATE users SET password = $hash, must_change_password = 0, updated_at = $now WHERE id = ${me.id}")?
         let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = ${me.id}")?
     })?
-    set_session(mut c, start_session(me.id, c.ip, c.user_agent)?)
+    give_session(mut c, me.id, remember)?
     Runtime.log(30, "Auth: password_changed", "{\"userId\":${quoted(me.id)}}")
     report_self(mut c, me, "auth.password-changed", "{}")
     done_plain("Password updated")

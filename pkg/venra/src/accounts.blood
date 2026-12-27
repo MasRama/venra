@@ -1,6 +1,8 @@
 namespace venra
 
-priv const SESSION_MS: i64 = 5_184_000_000
+/// How long a browser stays signed in, and how long when its user asked to be remembered.
+priv const SESSION_MS: i64 = 86_400_000
+priv const REMEMBERED_MS: i64 = 2_592_000_000
 priv const MAX_SESSIONS: i64 = 10
 priv const TOUCH_MS: i64 = 300_000
 
@@ -197,13 +199,15 @@ priv fn sessions_changed(users: [str]) needs { sql.Db, Runtime } fails { sql.Err
     publish_to("auth.sessions-changed", users)?
 }
 
+priv fn session_ms(remember: bool) -> i64 { if remember { REMEMBERED_MS } else { SESSION_MS } }
+
 /// Signs `user` in and returns the new session id. The oldest sessions past ten end.
-priv fn start_session(user: str, ip: str, agent: Option<str>) -> str needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
+priv fn start_session(user: str, ip: str, agent: Option<str>, remember: bool = false) -> str needs { sql.Db, Runtime } fails { sql.Error, Trouble } {
     let id = new_id()?
     let handle = std.enc.hex_str(Runtime.random(16)?)
     let now = Runtime.now()
     sql.tx_write(|mut tx: sql.Tx| -> () {
-        let _ = tx.exec(sql"INSERT INTO sessions (id, handle, user_id, user_agent, ip_address, expires_at, created_at, last_seen_at) VALUES ($id, $handle, $user, $agent, $ip, ${now + SESSION_MS}, $now, $now)")?
+        let _ = tx.exec(sql"INSERT INTO sessions (id, handle, user_id, user_agent, ip_address, expires_at, created_at, last_seen_at) VALUES ($id, $handle, $user, $agent, $ip, ${now + session_ms(remember)}, $now, $now)")?
         let _ = tx.exec(sql"DELETE FROM sessions WHERE user_id = $user AND id NOT IN (SELECT id FROM sessions WHERE user_id = $user ORDER BY created_at DESC, rowid DESC LIMIT $MAX_SESSIONS)")?
     })?
     sessions_changed([user.clone()])?

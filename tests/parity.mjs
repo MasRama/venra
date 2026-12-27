@@ -53,8 +53,9 @@ function gapsIn(x, y, path = '') {
 const HEADERS = ['content-security-policy', 'x-frame-options', 'x-content-type-options', 'referrer-policy', 'permissions-policy',
   'x-xss-protection', 'cache-control', 'x-ratelimit-limit', 'x-ratelimit-remaining', 'retry-after', 'strict-transport-security'];
 
+// Nara keeps everyone signed in for 60 days; how long Venra does is tested in remember_tests.blood.
 function cookieShape(res) {
-  return res.headers.getSetCookie().map((line) => (/max-age=0/i.test(line) ? `${line.split('=')[0]}=removed` : line)).map((line) => line.split('; ').map((part, i) => (i === 0 ? part.split('=')[0] : part)).filter((p) => !p.startsWith('Expires')).sort().join('; ')).sort();
+  return res.headers.getSetCookie().map((line) => (/max-age=0/i.test(line) ? `${line.split('=')[0]}=removed` : line)).map((line) => line.split('; ').map((part, i) => (i === 0 ? part.split('=')[0] : part)).filter((p) => !p.startsWith('Expires') && !(line.startsWith('auth_id=') && p.startsWith('Max-Age'))).sort().join('; ')).sort();
 }
 
 const a = new Map(); // named browsers of the original

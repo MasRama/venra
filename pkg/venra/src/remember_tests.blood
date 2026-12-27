@@ -1,0 +1,57 @@
+namespace venra
+
+priv fn session_line(res: http.TestRes) -> str {
+    for line in res.headers_all("set-cookie") { if line.starts_with("$SESSION_COOKIE=") && !line.contains("Max-Age=0") { return line.clone() } }
+    ""
+}
+
+/// Sends a form with these cookies, as the browser would.
+priv fn sent(path: str, cookies: str, body: str) -> http.TestRes needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+    let req = http.TestReq.new(.Post, path).header("X-CSRF-Token", "test").header("Cookie", "$CSRF_COOKIE=test; $cookies").body_json(body)
+    provide { Connections.Memory, Web(Runtime.config()) } { http.call_exchange(req) }
+}
+
+priv fn lasts() -> i64 needs { sql.Db } fails { sql.Error } {
+    sql"SELECT expires_at - created_at FROM sessions ORDER BY rowid DESC LIMIT 1".scalar<i64>()?
+}
+
+test "a sign-in lasts a day, or 30 days for who asks to be remembered" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(Config { mode: .Test, sensitive_max: 100 }, Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+    } {
+        try_out()?
+        let .Some(ayu) = create_account("Ayu", "ayu@example.com", hash_password("sign-me-in")?, .None)? else { fail trouble("No account") }
+        let ayu_id = ayu.id
+        let known = "\"email\":\"ayu@example.com\",\"password\":\"sign-me-in\""
+
+        assert session_line(sent("/api/auth/login", "", "{$known}")?).contains("Max-Age=86400;") && lasts()? == 86_400_000
+        let line = session_line(sent("/api/auth/login", "", "{$known,\"remember\":true}")?)
+        assert line.contains("Max-Age=2592000;") && lasts()? == 2_592_000_000
+        assert sent("/api/auth/login", "", "{$known,\"remember\":\"yes\"}")?.status == 422
+
+        // A new password signs this browser in again, for as long as before.
+        let change = "{\"current_password\":\"sign-me-in\",\"new_password\":\"another-one\"}"
+        assert session_line(sent("/api/auth/change-password", line.split(";")[0].clone(), change)?).contains("Max-Age=2592000;")
+
+        // The second step keeps the choice made in the first.
+        let hash = hash_recovery_code("aaaaa-bbbbb")
+        let _ = sql"UPDATE users SET two_factor_secret = 'JBSWY3DPEHPK3PXP', two_factor_enabled_at = 1 WHERE id = $ayu_id".exec()?
+        for (remember, seconds) in [("true", "Max-Age=2592000;"), ("false", "Max-Age=86400;")] {
+            let _ = sql"DELETE FROM two_factor_recovery_codes".exec()?
+            let _ = sql"INSERT INTO two_factor_recovery_codes (id, user_id, code_hash, created_at) VALUES ('one', $ayu_id, $hash, 1)".exec()?
+            let first = sent("/api/auth/login", "", "{\"email\":\"ayu@example.com\",\"password\":\"another-one\",\"remember\":$remember}")?
+            assert session_line(first).is_empty()
+            let step = (first.header("set-cookie") ?? "").to_owned().split(";")[0].clone()
+            assert session_line(sent("/api/auth/two-factor/challenge", step, "{\"recovery_code\":\"aaaaa-bbbbb\"}")?).contains(seconds)
+        }
+
+        // Nobody is let in after that time.
+        let _ = sql"UPDATE sessions SET expires_at = 1".exec()?
+        assert find_actor(line.split(";")[0]["$SESSION_COOKIE=".len()..].clone())? is .None
+    }
+}
