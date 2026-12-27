@@ -1,0 +1,15 @@
+namespace venra
+
+test "a rate limit forgets addresses once their time is over" {
+    provide { std.sys.Host } {
+        let m = new_memory()?
+        for i in 0u64..MAX_VISITORS { assert admit_in(mut m, "pages", "$i", 1, 60_000, 1_000_000).allowed }
+        assert !admit_in(mut m, "pages", "0", 1, 60_000, 1_000_001).allowed
+        assert !admit_in(mut m, "pages", "new", 1, 60_000, 1_000_001).allowed
+        assert admit_in(mut m, "pages", "new", 1, 60_000, 1_060_001).allowed
+        assert m.buckets.len() == 1
+        // A limit with a longer time keeps its own.
+        assert admit_in(mut m, "mail", "new", 1, 600_000, 1_060_002).allowed
+        assert !admit_in(mut m, "mail", "new", 1, 600_000, 1_200_000).allowed && m.buckets.len() == 1
+    }
+}

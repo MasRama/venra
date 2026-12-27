@@ -76,9 +76,12 @@ pub shareable service Runtime {
 @derive(Copy)
 priv struct Attempts { count: u64, first: i64, locked_until: i64 }
 
+/// When one address came by lately, and how long that counts.
+priv struct Visits { times: Vec<i64>, window_ms: i64 }
+
 priv struct Memory {
     app: App,
-    buckets: std.SecureMap<str, Vec<i64>>,
+    buckets: std.SecureMap<str, Visits>,
     swept: i64,
     attempts: std.SecureMap<str, Attempts>,
     attempts_swept: i64,
@@ -87,14 +90,18 @@ priv struct Memory {
     written: Vec<Written>,
 }
 
-/// Distinct addresses each in-memory limit remembers. Past it, newcomers are refused.
+/// Accounts and addresses with wrong passwords, and editors, that are remembered. Past it, newcomers are refused.
 priv const MAX_KEYS: u64 = 10_000
+/// Addresses the rate limits remember at once. Past it, newcomers are refused.
+priv const MAX_VISITORS: u64 = 100_000
+/// How often addresses whose time is over are forgotten.
+priv const SWEEP_MS: i64 = 10_000
 priv const EDITOR_TTL_MS: i64 = 30_000
 
-priv fn new_memory() -> std.sync.Mutex<Memory> needs { std.sys.Random } fails { std.sys.IoError } {
-    let empty = Memory {
+priv fn new_memory() -> Memory needs { std.sys.Random } fails { std.sys.IoError } {
+    Memory {
         app: App {},
-        buckets: std.SecureMap.new<str, Vec<i64>>()?,
+        buckets: std.SecureMap.new<str, Visits>()?,
         swept: 0,
         attempts: std.SecureMap.new<str, Attempts>()?,
         attempts_swept: 0,
@@ -102,6 +109,10 @@ priv fn new_memory() -> std.sync.Mutex<Memory> needs { std.sys.Random } fails { 
         listeners: [],
         written: [],
     }
+}
+
+priv fn shared_memory() -> std.sync.Mutex<Memory> needs { std.sys.Random } fails { std.sys.IoError } {
+    let empty = new_memory()?
     std.sync.Mutex.new(move empty)
 }
 
@@ -117,26 +128,26 @@ priv fn drop_old(mut times: Vec<i64>, cutoff: i64) {
 priv fn admit_in(mut m: Memory, bucket: str, key: str, max: u64, window_ms: i64, now: i64) -> Allowance {
     let cutoff = now - window_ms
     let full = "$bucket:$key"
-    if now - m.swept >= window_ms || now < m.swept {
+    if now - m.swept >= SWEEP_MS || now < m.swept {
         m.swept = now
-        // Windows differ per bucket, so only entries idle for a whole day of the longest window go.
-        m.buckets.retain { _k, times => times.len() > 0 && times[times.len() - 1] > now - 86_400_000 }
+        m.buckets.retain { _k, v => v.times.len() > 0 && v.times[v.times.len() - 1] > now - v.window_ms }
     }
     if !m.buckets.contains_str(full) {
-        if m.buckets.len() >= MAX_KEYS { return Allowance { allowed: false, remaining: 0, reset_ms: window_ms } }
-        m.buckets.insert(full.clone(), [])
+        if m.buckets.len() >= MAX_VISITORS { return Allowance { allowed: false, remaining: 0, reset_ms: window_ms } }
+        m.buckets.insert(full.clone(), Visits { times: [], window_ms })
     }
     let .Some(at) = m.buckets.index_of_str_opt(full) else { return Allowance { allowed: false, remaining: 0, reset_ms: window_ms } }
     let answer = Allowance { allowed: false, remaining: 0, reset_ms: window_ms }
-    m.buckets.with_value_mut(at) { mut times =>
-        drop_old(mut times, cutoff)
-        let allowed = times.len() < max
-        if allowed { times.push(now) }
-        let oldest = if times.len() > 0 { times[0] } else { now }
+    m.buckets.with_value_mut(at) { mut v =>
+        v.window_ms = window_ms
+        drop_old(mut v.times, cutoff)
+        let allowed = v.times.len() < max
+        if allowed { v.times.push(now) }
+        let oldest = if v.times.len() > 0 { v.times[0] } else { now }
         let reset = oldest + window_ms - now
         answer = Allowance {
             allowed,
-            remaining: if allowed { max - times.len() } else { 0 },
+            remaining: if allowed { max - v.times.len() } else { 0 },
             reset_ms: if reset > 0 { reset } else { 0 },
         }
     }
@@ -247,7 +258,7 @@ priv fn log_line(config: Config, level: i64, message: str, fields: str, at: std.
 /// The working runtime. Everything in memory starts empty and is gone after a restart.
 pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
     needs { std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Fs, http.SseHub } fails { std.sys.IoError } {
-    let memory: std.sync.Mutex<Memory> = new_memory()?
+    let memory: std.sync.Mutex<Memory> = shared_memory()?
 
     fn config() -> Config { settings.clone() }
     fn env(name: str) -> Option<str> { vars.values.get_cloned_str(name) }
