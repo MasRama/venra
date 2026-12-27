@@ -63,6 +63,7 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 <form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
   <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label class="tick"><input name="remember" type="checkbox"> Remember me for 30 days</label>
   <button>Sign in</button>
   <p data-notice role="status"></p>
   <p data-error role="alert"></p>
@@ -239,6 +240,7 @@ h1 { margin: 0 0 1.5rem; font-size: 1.75rem; line-height: 1.2; }
 h2 { margin: 2rem 0 .5rem; font-size: 1rem; }
 a { color: var(--accent); }
 label { display: grid; gap: .375rem; font-weight: 500; }
+.tick { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
 input, select, textarea, button, .button { min-height: 2.75rem; border-radius: 6px; font: inherit; }
 input, select, textarea { width: 100%; padding: 0 .75rem; border: 1px solid var(--line); background: var(--ground); color: inherit; }
 textarea { padding-block: .625rem; resize: vertical; }

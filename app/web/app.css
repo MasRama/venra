@@ -428,6 +428,8 @@ input[type="file"]:focus-visible + .photo .button { outline: 2px solid var(--acc
 .submit::after { content: '→' / ''; font-size: 17px; font-weight: 400; }
 .submit:hover:not(:disabled) { background: var(--accent-strong); }
 .submit:active:not(:disabled) { transform: scale(0.99); }
+.auth .remember { display: flex; width: fit-content; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; }
+.auth .remember input { width: 16px; height: 16px; margin: 0; }
 .auth-quiet { display: flex; width: 100%; min-height: 42px; align-items: center; justify-content: center; color: var(--muted); font-size: 12px; font-weight: 700; }
 .auth-quiet:hover { color: var(--accent-strong); }
 .auth-other { margin-top: 25px; padding-top: 21px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; line-height: 1.7; text-align: center; }
