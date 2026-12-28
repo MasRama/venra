@@ -1,0 +1,119 @@
+namespace venra
+
+/// A blue JPEG of 32 by 16 with a red corner at the top left and a green one at the top right, as a phone held in `way` notes it.
+priv fn photo(way: u8) -> Vec<u8> fails { image.Error } {
+    let pixels: Vec<u8> = []
+    for y in 0..16u64 {
+        for x in 0..32u64 {
+            let colour: [u8; 4] = if y < 8 && x < 8 { [255, 0, 0, 255] } else if y < 8 && x >= 24 { [0, 255, 0, 255] } else { [0, 0, 255, 255] }
+            for part in colour { pixels.push(part) }
+        }
+    }
+    let plain = image.jpeg_encode(image.Image { w: 32, h: 16, pixels }, 95)?
+    let note: [u8] = [0xff, 0xe1, 0, 34, 0x45, 0x78, 0x69, 0x66, 0, 0, 0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, way, 0, 0, 0, 0, 0, 0]
+    let out = plain[0..2].to_vec()
+    out.append_cloned(note.to_vec())
+    out.append_cloned(plain[2..plain.len()].to_vec())
+    out
+}
+
+/// The corner with the most of colour `part`: `tl`, `tr`, `bl` or `br`.
+priv fn corner(picture: image.Image, part: u64) -> str {
+    let w = picture.w.to_u64()
+    let h = picture.h.to_u64()
+    let best: u8 = 0
+    let where_it_is: str = ""
+    for (name, x, y) in [("tl", 2u64, 2u64), ("tr", w - 3, 2), ("bl", 2, h - 3), ("br", w - 3, h - 3)] {
+        let value = picture.pixels[(y * w + x) * 4 + part]
+        if value > best {
+            best = value
+            where_it_is = name.clone()
+        }
+    }
+    where_it_is
+}
+
+test "a photo is stored the way up it was taken" {
+    let expected: [(str, str); 8] = [("tl", "tr"), ("tr", "tl"), ("br", "bl"), ("bl", "br"), ("tl", "bl"), ("tr", "br"), ("br", "tr"), ("bl", "tl")]
+    for i in 0..8u64 {
+        let .Some(fitted) = fit_picture(photo((i + 1).to_u8())?, 100) else { assert false; return }
+        let seen = image.decode(fitted.bytes, image.Caps {})?
+        assert (seen.w, seen.h) == (if i < 4 { (32u32, 16u32) } else { (16u32, 32u32) })
+        assert corner(seen, 0) == expected[i].0 && corner(seen, 1) == expected[i].1
+        // Where a photo was taken stays with the one who took it.
+        assert !std.text.from_utf8_lossy(fitted.bytes).contains("Exif")
+    }
+    let .Some(small) = fit_picture(photo(6)?, 8) else { assert false; return }
+    let seen = image.decode(small.bytes, image.Caps {})?
+    assert seen.w == 4 && seen.h == 8
+}
+
+test "a broken note about the way up changes nothing" {
+    let whole = photo(6)?
+    for at in 2..whole.len() { let _ = orientation(whole[0..at]) }
+    for at in 4..38u64 {
+        let bent = whole.clone()
+        bent[at] = 255
+        let way = orientation(bent)
+        assert way >= 1 && way <= 8
+    }
+    assert orientation([]) == 1
+}
+
+layer Album: Feature needs { Feature, Runtime } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("album")
+        app.post("/api/album", "add", .Public, RouteOptions { max_body: MAX_PICTURE })
+        app.get("/api/album/{name}", "show", .Public)
+        app.delete("/api/album/{name}", "remove", .Public)
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature != "album" { return Feature.handle(mut c)? }
+        match c.route {
+            "add" => {
+                let form = c.input()
+                let count = form.number("count")
+                form.check()?
+                done(keep_picture(c, "photo", "album")? ?? "none", "$count")
+            }
+            "show" => show_picture(mut c, "album")?,
+            _ => {
+                drop_picture("album", .Some(c.param(0)))
+                done_plain("OK")
+            }
+        }
+    }
+    ..
+}
+
+test "a picture is sent next to other fields, shown and deleted" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Album,
+    } {
+        try_out()?
+        let sent = visitor().send_file(.Post, "/api/album", "photo", test_picture()?, "{\"count\":7}")?
+        assert sent.status == 200 && sent.body_text()?.contains("\"data\":7")
+        let name = sent.body_text()?.split("\"message\":\"")[1].split("\"")[0].clone()
+        for path in ["/api/album/$name", "/api/album/$name?size=small"] {
+            let shown = visitor().get(path)?
+            assert shown.status == 200 && shown.content_type() == .Some("image/jpeg")
+        }
+        assert visitor().get("/api/album/..%2F$name")?.status == 400
+        assert visitor().send(.Delete, "/api/album/$name")?.status == 200
+        assert visitor().get("/api/album/$name")?.status == 404 && visitor().get("/api/album/$name?size=small")?.status == 404
+
+        let not_one: [u8] = "not a picture"
+        let words = Upload { name: "a.jpg", kind: "image/jpeg", bytes: not_one.to_vec() }
+        let refused = visitor().send_file(.Post, "/api/album", "photo", words, "{\"count\":1}")?
+        assert refused.status == 422 && refused.body_text()?.contains("\"photo\"")
+        let nothing = Upload { name: "", kind: "application/octet-stream", bytes: [] }
+        assert visitor().send_file(.Post, "/api/album", "photo", nothing, "{\"count\":1}")?.body_text()?.contains("none")
+    }
+}

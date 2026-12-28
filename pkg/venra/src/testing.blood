@@ -1,6 +1,6 @@
 namespace venra
 
-/// Settings for tests: nothing is logged and no `.env` file is read.
+/// Settings for tests: nothing is logged, no `.env` file is read, and stored files are kept in memory.
 pub fn test_config() -> Config { Config { mode: .Test } }
 
 /// Readies the application for a test: checks what the features declare, then creates the database.
@@ -43,15 +43,32 @@ priv fn enter_as(name: str, role: str) -> Client needs { Runtime, sql.Db } fails
     Client { session: start_session(account.id, "127.0.0.1", .None)?, key: "", id: account.id.clone() }
 }
 
-/// Sends a request with a JSON body, or without one when `body` is empty.
-pub fn Client.send(c: Client, method: http.Method, path: str, body: str = "") -> http.TestRes
-    needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+/// A request that carries what `c` signs in with.
+priv fn Client.request(c: Client, method: http.Method, path: str) -> http.TestReq {
     let req = http.TestReq.new(method, path).header("X-CSRF-Token", "test")
     let cookies: str = "$CSRF_COOKIE=test"
     if c.session.len() > 0 { cookies.push("; $SESSION_COOKIE=${c.session}") }
     req = (move req).header("Cookie", cookies)
-    if c.key.len() > 0 { req = (move req).header("Authorization", "Bearer ${c.key}") }
+    if c.key.len() > 0 { (move req).header("Authorization", "Bearer ${c.key}") } else { req }
+}
+
+/// Sends a request with a JSON body, or without one when `body` is empty.
+pub fn Client.send(c: Client, method: http.Method, path: str, body: str = "") -> http.TestRes
+    needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+    let req = c.request(method, path)
     if body.len() > 0 { req = (move req).body_json(body) }
+    provide { Connections.Memory, Web(Runtime.config()) } { http.call_exchange(req) }
+}
+
+/// Sends a form with one file, as a browser does. `fields` holds the other fields as JSON.
+pub fn Client.send_file(c: Client, method: http.Method, path: str, field: str, file: Upload, fields: str = "{}") -> http.TestRes
+    needs { Feature, Runtime, sql.Db, std.sys.Fs } fails { std.sys.IoError } {
+    let head: [u8] = "--venra-test\r\nContent-Disposition: form-data; name=\"_fields\"\r\n\r\n$fields\r\n--venra-test\r\nContent-Disposition: form-data; name=\"$field\"; filename=\"${file.name}\"\r\nContent-Type: ${file.kind}\r\n\r\n"
+    let end: [u8] = "\r\n--venra-test--\r\n"
+    let body = head.to_vec()
+    body.append_cloned(file.bytes)
+    body.append_cloned(end.to_vec())
+    let req = c.request(method, path).header("Content-Type", "multipart/form-data; boundary=venra-test").body_bytes(body)
     provide { Connections.Memory, Web(Runtime.config()) } { http.call_exchange(req) }
 }
 

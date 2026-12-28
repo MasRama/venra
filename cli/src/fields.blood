@@ -1,7 +1,7 @@
 namespace cli
 
 /// What a field of a feature holds.
-pub enum FieldKind { Text, Long, Email, Date, Number, YesNo, Choice { of: Vec<str> }, Item { of: Table } }
+pub enum FieldKind { Text, Long, Email, Date, Number, YesNo, Image, Choice { of: Vec<str> }, Item { of: Table } }
 
 /// One field, as named after `venra make feature <name>`.
 pub struct Field { pub name: str, pub kind: FieldKind, pub optional: bool }
@@ -14,6 +14,7 @@ A field is <name>, <name>:<kind> or <name>:<kind>:optional. Kinds:
   yes-no    a checkbox
   date      a day
   email     an email address
+  image     a picture, which can always be left out
   a/b/c     one of the words between the slashes, such as draft/ready
   users     the account of a person
   <feature> an item of a feature you made before, such as category:categories
@@ -33,6 +34,7 @@ priv fn field_kind(word: str, whole: str, tables: [Table]) -> FieldKind fails { 
         "yes-no" => .YesNo,
         "date" => .Date,
         "email" => .Email,
+        "image" => .Image,
         _ => {
             for table in tables { if table.name == snake(word) { return .Item { of: table.clone() } } }
             let of = word.split("/")
@@ -64,6 +66,7 @@ pub fn read_fields(words: [str], tables: [Table]) -> Vec<Field> fails { Problem 
         if RESERVED.contains(" $name ") { fail problem("\"$name\" is a word of Blood or SQL. Choose another name for the field.") }
         for f in out { if f.name == name { fail problem("The field \"$name\" is named twice.") } }
         if optional && kind is .YesNo { fail problem("\"$word\": a checkbox is always yes or no, so it cannot be optional.") }
+        if optional && kind is .Image { fail problem("\"$word\": an image can always be left out, so leave out \"optional\".") }
         out.push(Field { name, kind, optional })
     }
     if out.len() == 0 { out.push(Field { name: "title", kind: .Text, optional: false }) }
@@ -88,18 +91,18 @@ priv fn thing(f: Field) -> str { std.text.strip_suffix(f.name, "_id") ?? f.name.
 
 priv fn blood_type(f: Field) -> str {
     let plain = match f.kind { .Number => "i64", .YesNo => "bool", _ => "str" }
-    if f.optional { "Option<$plain>" } else { plain }
+    if f.optional || f.kind is .Image { "Option<$plain>" } else { plain }
 }
 
 priv fn sql_type(f: Field) -> str {
     let plain = match f.kind { .Number | .YesNo => "INTEGER", _ => "TEXT" }
-    let needed = if f.optional { plain } else { "$plain NOT NULL" }
+    let needed = if f.optional || f.kind is .Image { plain } else { "$plain NOT NULL" }
     if f.kind is .Item { of } { "$needed REFERENCES \"${of.name}\" (id)" } else { needed }
 }
 
 /// The value of a new item's field, before anyone filled it in.
 priv fn blank(f: Field) -> str {
-    if f.optional { return ".None" }
+    if f.optional || f.kind is .Image { return ".None" }
     match f.kind {
         .Number => "0",
         .YesNo => "false",
@@ -118,6 +121,8 @@ priv fn reading(f: Field) -> str {
         .Email => "form.text$none(\"${f.name}\", venra.email_rule())",
         .Date => "form.text$none(\"${f.name}\", venra.date_rule())",
         .Number => "form.number$none(\"${f.name}\")",
+        // It comes next to the fields, so `create` and `update` see to it.
+        .Image => ".None",
         .YesNo => "form.flag(\"${f.name}\")",
         .Item { of: _ } => "form.text$none(\"${f.name}\", venra.TextRule { ${must}max: 100 })",
         .Choice { of: _ } => "form.choice$none(\"${f.name}\", ${choices_name(f)})",
@@ -125,6 +130,7 @@ priv fn reading(f: Field) -> str {
 }
 
 priv fn json_line(f: Field) -> str {
+    if f.kind is .Image { return "    j.maybe_text(\"${f.name}\", item.${f.name}.clone().map({ move name => \"/api/{{name}}/pictures/$$name\" }))\n" }
     let maybe = if f.optional { "maybe_" } else { "" }
     let kind = match f.kind { .Number => "${maybe}int", .YesNo => "bool", _ => "${maybe}text" }
     "    j.$kind(\"${f.name}\", item.${f.name})\n"
@@ -138,6 +144,7 @@ priv fn sample(f: Field, first: str) -> str {
         .Date => "\\\"2027-01-31\\\"",
         .Number => "7",
         .YesNo => "true",
+        .Image => "null",
         .Choice { of } => "\\\"${of[0]}\\\"",
         .Item { of } => "\\\"${sample_id(of)}\\\"",
     }
@@ -160,6 +167,7 @@ priv fn control(f: Field, first: bool) -> str {
             start = "    <label class=\"tick\">"
             "<input name=\"$n\" type=\"checkbox\" checked?=\"{{ item.$n }}\"> ${label(f)}"
         }
+        .Image => " <input name=\"$n\" type=\"file\" accept=\"image/jpeg,image/png,image/gif,image/webp\">",
         .Choice { of: _ } => {
             let empty = if f.optional { "\n      <option value=\"\"></option>" } else { "" }
             let chosen = if f.optional { "(item.$n.clone() ?? \"\") == choice" } else { "item.$n == choice" }
@@ -171,13 +179,17 @@ priv fn control(f: Field, first: bool) -> str {
             " <select name=\"$n\"$must>\n      <option value=\"\"></option>\n      @for choice in ${thing(f)}_choices\n      <option value=\"{{ choice.id }}\" selected?=\"{{ choice.id == ($chosen) }}\">{{ choice.name }}</option>\n      @end\n    </select>"
         }
     }
-    "$start$input$end    <p data-error=\"$n\" role=\"alert\"></p>\n"
+    let shown = if f.kind is .Image {
+        "    @if item.$n is .Some(picture)\n    <a href=\"/api/{{name}}/pictures/{{ picture }}\"><img src=\"/api/{{name}}/pictures/{{ picture }}?size=small\" alt=\"${label(f)}\"></a>\n    <label class=\"tick\"><input name=\"remove_$n\" type=\"checkbox\"> Remove this picture</label>\n    @end\n"
+    } else { "" }
+    "$start$input$end$shown    <p data-error=\"$n\" role=\"alert\"></p>\n"
 }
 
 /// The field in the list. The first one opens the item.
 priv fn cell(f: Field) -> str {
     match f.kind {
         .YesNo => "          <td>{{ if item.${f.name} { \"Yes\" } else { \"No\" } }}</td>\n",
+        .Image => "          <td>\n            @if item.${f.name} is .Some(picture)\n            <img src=\"/api/{{name}}/pictures/{{ picture }}?size=small\" alt=\"\" width=\"48\" height=\"48\" loading=\"lazy\">\n            @end\n          </td>\n",
         .Number => "          <td class=\"number\">{{ item.${f.name} }}</td>\n",
         .Item { of: _ } => {
             let id = if f.optional { "item.${f.name}.clone() ?? \"\"" } else { "item.${f.name}" }
@@ -205,6 +217,7 @@ pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
     let changed: str = ""
     let indexes: str = ""
     let links = links_of(fields)
+    let images = images_of(fields)
     for i in 0..fields.len() {
         let f = fields[i]
         let n = f.name.clone()
@@ -225,12 +238,25 @@ pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
             heads.push(if f.kind is .Number { "<th scope=\"col\" class=\"number\">${label(f)}</th>" } else { "<th scope=\"col\">${label(f)}</th>" })
             if i > 0 { cells.push(cell(f)) }
         }
+        // A picture is no value in JSON.
+        if f.kind is .Image { continue }
         body.push(",\\\"$n\\\":${sample(f, "First")}")
         changed.push(",\\\"$n\\\":${sample(f, "Second")}")
     }
     let sent: view str = body[1..]
     [
         ("{{indexes}}", indexes),
+        ("{{image_route}}", images.route),
+        ("{{image_options}}", images.options),
+        ("{{create_row}}", images.create),
+        ("{{update_row}}", images.update),
+        ("{{image_saved}}", images.saved),
+        ("{{image_delete}}", images.delete),
+        ("{{image_match}}", images.matched),
+        ("{{image_form}}", images.form),
+        ("{{test_create}}", images.test_create),
+        ("{{test_shown}}", images.test_shown),
+        ("{{test_gone}}", images.test_gone),
         ("{{link_code}}", links.code),
         ("{{list_params}}", links.list_params),
         ("{{list_args}}", links.list_args),

@@ -88,6 +88,8 @@ priv struct Memory {
     editors: Vec<Editor>,
     listeners: Vec<Listener>,
     written: Vec<Written>,
+    /// What a test stored.
+    files: Map<str, Vec<u8>>,
 }
 
 /// Accounts and addresses with wrong passwords, and editors, that are remembered. Past it, newcomers are refused.
@@ -108,6 +110,7 @@ priv fn new_memory() -> Memory needs { std.sys.Random } fails { std.sys.IoError 
         editors: [],
         listeners: [],
         written: [],
+        files: Map.new(),
     }
 }
 
@@ -395,6 +398,10 @@ pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
 
     fn put_file(key: str, move bytes: Vec<u8>) fails { Trouble } {
         if !is_storage_key(key) { fail trouble("Invalid storage key \"$key\"") }
+        if settings.mode == .Test {
+            memory.with { mut m => m.files.insert(key.clone(), bytes.clone()) }
+            return
+        }
         let path = "${settings.storage_dir}/$key"
         try {
             std.sys.Fs.make_dir_all(parent_of(path))?
@@ -403,10 +410,12 @@ pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
     }
     fn get_file(key: str) -> Option<Vec<u8>> {
         if !is_storage_key(key) { return .None }
+        if settings.mode == .Test { return memory.with { mut m => m.files.get_cloned_str(key) } }
         try { .Some(std.sys.Fs.read("${settings.storage_dir}/$key")?) } catch { _ => .None }
     }
     fn delete_file(key: str) -> bool {
         if !is_storage_key(key) { return false }
+        if settings.mode == .Test { return memory.with { mut m => m.files.remove(key) is .Some(_) } }
         try { std.sys.Fs.remove("${settings.storage_dir}/$key")?; true } catch { _ => false }
     }
 }

@@ -26,6 +26,8 @@ cd shop
 ../venra make feature notes
 ../venra make feature stock-items name note:notes keeper:users:optional price:number status:draft/ready active:yes-no due-date:date \
     contact:email:optional notes:long:optional amount:number:optional grade:a/b:optional ends:date:optional
+# Two pictures next to a field that needs a value.
+../venra make feature products name photo:image price:number label:image
 if ../venra make accounts 2>/dev/null; then echo "The pages for accounts were overwritten" >&2; exit 1; fi
 if ../venra make feature notes 2>/dev/null; then echo "An existing feature was overwritten" >&2; exit 1; fi
 # An item of an item of another feature.

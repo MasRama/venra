@@ -1,0 +1,139 @@
+namespace venra
+
+/// The largest picture people can send. Name it as the `max_body` of the route.
+pub const MAX_PICTURE: u64 = 15_728_640
+/// Larger pictures are refused before they are unpacked.
+priv const MAX_PIXELS: u64 = 50_000_000
+/// The longest side of a stored picture, and of the small one for lists.
+priv const PICTURE_SIDE: u32 = 1600
+priv const SMALL_SIDE: u32 = 240
+
+/// A picture ready to be stored.
+pub struct Picture { pub bytes: Vec<u8>, pub kind: str, pub ending: str }
+
+/// A number of `count` bytes in the notes a camera leaves.
+priv fn noted(b: [u8], at: u64, count: u64, little: bool) -> u64 {
+    let n: u64 = 0
+    if at + count > b.len { return 0 }
+    for i in 0..count { n = n * 256 + b[at + (if little { count - 1 - i } else { i })].to_u64() }
+    n
+}
+
+/// Which way up a JPEG goes, from 1 to 8. Phones store every photo as the sensor saw it and note how it was held.
+priv fn orientation(b: [u8]) -> u64 {
+    if b.len < 4 || b[0] != 0xff || b[1] != 0xd8 { return 1 }
+    let at: u64 = 2
+    while at + 4 <= b.len && b[at] == 0xff && b[at + 1] != 0xda {
+        let length = noted(b, at + 2, 2, false)
+        if length < 2 || at + 2 + length > b.len { return 1 }
+        let part = b[at + 4..at + 2 + length]
+        if b[at + 1] == 0xe1 && part.len > 14 && std.bytes.starts_with(part, "Exif\0\0") {
+            let notes = part[6..]
+            let little = notes[0] == 0x49
+            let list = noted(notes, 4, 4, little)
+            for i in 0..noted(notes, list, 2, little) {
+                let entry = list + 2 + i * 12
+                if noted(notes, entry, 2, little) == 0x0112 {
+                    let way = noted(notes, entry + 8, 2, little)
+                    return if way >= 1 && way <= 8 { way } else { 1 }
+                }
+            }
+            return 1
+        }
+        at = at + 2 + length
+    }
+    1
+}
+
+/// The picture the right way up.
+priv fn upright(move source: image.Image, way: u64) -> image.Image {
+    if way == 1 { return move source }
+    let w = source.w.to_u64()
+    let h = source.h.to_u64()
+    let lying = way >= 5
+    let (wide, high) = if lying { (h, w) } else { (w, h) }
+    let from: [u8] = source.pixels
+    let pixels: Vec<u8> = Vec.with_capacity(wide * high * 4)
+    for y in 0..high {
+        for x in 0..wide {
+            let (a, b) = match way {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            }
+            let at = (b * w + a) * 4
+            for i in 0..4u64 { pixels.push(from[at + i]) }
+        }
+    }
+    image.Image { w: wide.to_u32(), h: high.to_u32(), pixels }
+}
+
+/// The picture with its longest side at most `side`, encoded anew, which also drops where a photo was taken and other
+/// hidden data. Photos become JPEG; pictures with transparency become WebP.
+priv fn made_smaller(source: image.Image, side: u32, way: u64) -> Picture fails { image.Error } {
+    let longest = std.num.max(source.w, source.h).to_u64()
+    let to = side.to_u64()
+    let fitted = if longest > to {
+        let w = std.num.max((source.w.to_u64() * to + longest / 2) / longest, 1)
+        let h = std.num.max((source.h.to_u64() * to + longest / 2) / longest, 1)
+        image.resize(source, w.to_u32(), h.to_u32())?
+    } else { source.clone() }
+    let ready = upright(move fitted, way)
+    let at: u64 = 3
+    while at < ready.pixels.len() {
+        if ready.pixels[at] != 255 { return Picture { bytes: image.webp_encode(ready)?, kind: "image/webp", ending: "webp" } }
+        at = at + 4
+    }
+    Picture { bytes: image.jpeg_encode_420(ready, 82)?, kind: "image/jpeg", ending: "jpg" }
+}
+
+/// The picture in `bytes` the right way up, with its longest side at most `side` and without hidden data. Nothing when
+/// it is no JPEG, PNG, GIF or WebP, or has more than 50 million pixels.
+pub fn fit_picture(bytes: [u8], side: u32) -> Option<Picture> {
+    try { .Some(made_smaller(image.decode(bytes, image.Caps { max_pixels: MAX_PIXELS })?, side, orientation(bytes))?) } catch { _ => .None }
+}
+
+/// Stores the picture sent in the form field `field`, and a small one for lists, in the storage folder `folder`. Returns
+/// its name, or nothing when none was sent.
+pub fn keep_picture(c: Ctx, field: str, folder: str) -> Option<str> needs { Runtime } fails { Refusal, Trouble } {
+    let .Some(file) = c.upload(field) else { return .None }
+    if file.bytes.len() == 0 { return .None }
+    let .Some(large) = fit_picture(file.bytes, PICTURE_SIDE) else { fail invalid(field, ["Choose a picture: a JPEG, PNG, GIF or WebP file"]) }
+    let .Some(small) = fit_picture(large.bytes, SMALL_SIDE) else { fail trouble("A stored picture could not be made smaller") }
+    let name = "${new_id()?}.${large.ending}"
+    Runtime.put_file("$folder/small/$name", small.bytes.clone())?
+    Runtime.put_file("$folder/$name", large.bytes.clone())?
+    .Some(name)
+}
+
+/// Deletes a picture that `keep_picture` stored, if there is one.
+pub fn drop_picture(folder: str, name: Option<str>) needs { Runtime } {
+    if name is .Some(n) {
+        let _ = Runtime.delete_file("$folder/$n")
+        let _ = Runtime.delete_file("$folder/small/$n")
+    }
+}
+
+/// Answers with the picture that the first path parameter names, or with the small one for `?size=small`. A name always
+/// stands for the same picture, so browsers keep it.
+pub fn show_picture(mut c: Ctx, folder: str) -> Answer needs { Runtime } fails { Refusal } {
+    let name = c.param(0)
+    let kind = if name.ends_with(".jpg") { "image/jpeg" } else if name.ends_with(".webp") { "image/webp" } else { "" }
+    let place = if c.ask("size") == .Some("small") { "$folder/small" } else { folder.clone() }
+    if kind.is_empty() || name.contains("/") { fail missing("Picture not found") }
+    let .Some(bytes) = Runtime.get_file("$place/$name") else { fail missing("Picture not found") }
+    c.header("Cache-Control", "private, max-age=31536000, immutable")
+    Answer { status: 200, payload: .File { kind, bytes } }
+}
+
+/// A small picture to send in a test, with `Client.send_file`.
+pub fn test_picture() -> Upload fails { Trouble } {
+    let pixels: Vec<u8> = []
+    for _ in 0..12u64 { for part in [200u8, 40, 40, 255] { pixels.push(part) } }
+    let bytes = image.png_encode(image.Image { w: 4, h: 3, pixels }) catch { _ => fail trouble("The test picture could not be made") }
+    Upload { name: "test.png", kind: "image/png", bytes }
+}

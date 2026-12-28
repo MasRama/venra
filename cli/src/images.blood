@@ -1,0 +1,71 @@
+namespace cli
+
+/// What fields for a picture add to the templates.
+priv struct Images {
+    route: str = "",
+    options: str = "",
+    create: str = CREATE_ROW,
+    update: str = UPDATE_ROW,
+    saved: str = "",
+    delete: str = "",
+    matched: str = "",
+    form: str = "",
+    test_create: str = "        assert editor.send(.Post, \"/api/{{name}}\", first)?.status == 201\n",
+    test_shown: str = "",
+    test_gone: str = "",
+}
+
+priv const IMAGE_CREATE: str = r#"    item.{{field}} = venra.keep_picture(c, "{{field}}", "{{name}}")?
+    errdefer venra.drop_picture("{{name}}", item.{{field}})
+"#
+
+priv const IMAGE_UPDATE: str = r#"    let new_{{field}} = venra.keep_picture(c, "{{field}}", "{{name}}")?
+    errdefer venra.drop_picture("{{name}}", new_{{field}})
+    item.{{field}} = if new_{{field}} is .Some(_) { new_{{field}}.clone() } else if form.flag("remove_{{field}}") { .None } else { before.{{field}}.clone() }
+"#
+
+priv const IMAGE_SAVED: str = r#"    if item.{{field}} != before.{{field}} { venra.drop_picture("{{name}}", before.{{field}}) }
+"#
+
+priv const IMAGE_TEST_CREATE: str = r#"        assert editor.send_file(.Post, "/api/{{name}}", "{{field}}", venra.test_picture()?, first)?.status == 201
+"#
+
+priv const IMAGE_TEST_SHOWN: str = r#"        // The change above sent no picture, so the first one stays.
+        let picture = sql"SELECT {{field}} FROM \"{{snake}}\"".scalar<str>()?
+        assert reader.get("/api/{{name}}/pictures/$picture")?.status == 200
+        assert venra.visitor().get("/api/{{name}}/pictures/$picture")?.status == 401
+
+"#
+
+/// A block, so that a picture is only deleted when its item was not stored, and not when something after that fails.
+priv fn in_block(lines: str) -> str {
+    let out = "    // A picture that was stored goes again when its item cannot be.\n    {\n"
+    for line in lines.trim_end().split("\n") { out.push("    $line\n") }
+    out.push("    }\n")
+    out
+}
+
+priv fn images_of(fields: [Field]) -> Images {
+    let names = [f.name.clone() for f in fields if f.kind is .Image]
+    if names.len() == 0 { return Images {} }
+    let out = Images {
+        route: "    app.get(\"/api/{{name}}/pictures/{file}\", \"picture\", view)\n",
+        options: ", venra.RouteOptions { heavy: true, max_body: ${if names.len() == 1 { "" } else { "${names.len()} * " }}venra.MAX_PICTURE }",
+        matched: "            \"picture\" => venra.show_picture(mut c, \"{{name}}\")?,\n",
+        form: "enctype=\"multipart/form-data\" ",
+        test_create: std.text.replace(IMAGE_TEST_CREATE, "{{field}}", names[0]),
+        test_shown: std.text.replace(IMAGE_TEST_SHOWN, "{{field}}", names[0]),
+        test_gone: "        assert reader.get(\"/api/{{name}}/pictures/$$picture\")?.status == 404\n",
+    }
+    let create = ""
+    let update = ""
+    for name in names {
+        create.push(std.text.replace(IMAGE_CREATE, "{{field}}", name))
+        update.push(std.text.replace(IMAGE_UPDATE, "{{field}}", name))
+        out.saved.push(std.text.replace(IMAGE_SAVED, "{{field}}", name))
+        out.delete.push("    venra.drop_picture(\"{{name}}\", item.$name)\n")
+    }
+    out.create = in_block("${create}$CREATE_ROW")
+    out.update = in_block("${update}$UPDATE_ROW")
+    out
+}

@@ -248,7 +248,7 @@ In a part that `data-reveal` names, `data-value="secret"` shows `secret` from th
 </div>
 ```
 
-A checkbox without a `value` sends `true` or `false`. A form with `enctype="multipart/form-data"` sends files.
+A checkbox without a `value` sends `true` or `false`. A form with `enctype="multipart/form-data"` sends files. The other fields go with them, and `c.input()` reads them as usual.
 
 ## Live parts
 

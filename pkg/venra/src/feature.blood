@@ -124,8 +124,12 @@ pub fn Ctx.count(c: Ctx, name: str, fallback: i64, high: i64) -> i64 {
 /// Minutes the visitor's clock runs ahead of UTC, as `/venra.js` last told it. Zero before the first visit.
 pub fn Ctx.zone(c: Ctx) -> i64 { std.num.clamp(std.text.parse_i64(c.cookie("zone") ?? "") ?? 0, -840, 840) }
 
-/// The request's fields, sent as JSON or by a plain HTML form. The values of a plain form are all text.
-pub fn Ctx.input(c: Ctx) -> Input { if is_plain_form(c.content_type) { Input.from_form(c.body) } else { Input.from_json(c.body) } }
+/// The request's fields, sent as JSON or by a plain HTML form. The values of a plain form are all text. A form with
+/// files carries the other fields as JSON in the part `_fields`, where `/venra.js` puts them.
+pub fn Ctx.input(c: Ctx) -> Input {
+    if c.is_file_form() { return Input.from_json(c.form_text("_fields") ?? "{}") }
+    if is_plain_form(c.content_type) { Input.from_form(c.body) } else { Input.from_json(c.body) }
+}
 
 /// Sets a response header, in place of the framework's own and those of `app.header`. An empty value
 /// leaves the header out. Each `Set-Cookie` is kept.
