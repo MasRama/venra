@@ -26,7 +26,7 @@ priv fn piece(html: str, from: u64, to: u64) -> str {
 
 priv fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
 
-/// The opening tags of a page, and where each form ends.
+/// The opening tags of a page, and where each form and template ends.
 priv fn tags_of(html: str) -> Vec<PageTag> {
     let b: [u8] = html
     let tags: Vec<PageTag> = []
@@ -68,7 +68,7 @@ priv fn tags_of(html: str) -> Vec<PageTag> {
         }
         // What stands in these is no HTML.
         if tag.name == "script" || tag.name == "style" { at = next_at(html, std.num.min(at, b.len), "</${tag.name}") }
-        if tag.name == "/form" || !tag.name.starts_with("/") { tags.push(move tag) }
+        if tag.name == "/form" || tag.name == "/template" || !tag.name.starts_with("/") { tags.push(move tag) }
         at = next_at(html, std.num.min(at, b.len), "<")
     }
     tags
@@ -106,6 +106,10 @@ priv fn page_mistakes(html: str, app: App) -> Vec<str> {
     let forms: Vec<PageForm> = []
     let open = false
     let ids: Vec<str> = []
+    let twice: Vec<str> = []
+    // What the browser copies from a template stands next to what the server made of it.
+    let templates: u64 = 0
+    let labels: Vec<str> = []
     let looked: Vec<(str, str)> = []
     let topics = [t.name.clone() for t in app.topics]
     let calls: Vec<(str, str, str)> = []
@@ -116,7 +120,15 @@ priv fn page_mistakes(html: str, app: App) -> Vec<str> {
             open = false
             continue
         }
-        if tag.value("id") is .Some(id) { ids.push(id) }
+        if tag.name == "/template" {
+            templates = if templates > 0 { templates - 1 } else { 0 }
+            continue
+        }
+        if tag.name == "template" { templates = templates + 1 }
+        if templates == 0 {
+            if tag.value("id") is .Some(id) { if ids.contains(id) { twice.push(id) } else { ids.push(id) } }
+            if tag.name == "label" { if tag.value("for") is .Some(id) { labels.push(id) } }
+        }
         for name in ["data-into", "data-reveal"] { for id in tag.words(name) { looked.push((name.clone(), id.clone())) } }
         for topic in tag.words("data-live") {
             if !topics.contains(topic) { wrong.push("data-live=\"$topic\": no feature declares this topic. There are: ${among(topics)}") }
@@ -138,6 +150,7 @@ priv fn page_mistakes(html: str, app: App) -> Vec<str> {
         }
     }
     for l in looked { if !ids.contains(l.1) { wrong.push("${l.0}=\"${l.1}\": nothing on this page has this id") } }
+    for id in labels { if twice.contains(id) { wrong.push("for=\"$id\": this id stands on the page more than once, so the label may lead to the wrong field. Give one of them another id and a label of its own") } }
     for call in calls {
         let path = call.2.split("?")[0].split("#")[0].clone()
         if !path.starts_with("/") || path.starts_with("//") { continue }

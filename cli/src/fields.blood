@@ -155,34 +155,30 @@ priv fn control(f: Field, first: bool) -> str {
     let n = f.name.clone()
     let must = if f.optional { "" } else { " required" }
     let focus = if first { " autofocus?=\"{{ new }}\"" } else { "" }
-    let start = "    <label>${label(f)}"
-    let end = "</label>\n"
     let input = match f.kind {
-        .Text => " <input name=\"$n\" value=\"{{ item.$n }}\" maxlength=\"200\" autocomplete=\"off\"$must$focus>",
-        .Email => " <input name=\"$n\" type=\"email\" value=\"{{ item.$n }}\" autocomplete=\"off\"$must>",
-        .Date => " <input name=\"$n\" type=\"date\" value=\"{{ item.$n }}\"$must>",
-        .Number => " <input name=\"$n\" type=\"number\" step=\"1\" value=\"{{ item.$n }}\"$must>",
-        .Long => " <textarea name=\"$n\" rows=\"5\" maxlength=\"10000\"$must>{{ item.$n }}</textarea>",
-        .YesNo => {
-            start = "    <label class=\"tick\">"
-            "<input name=\"$n\" type=\"checkbox\" checked?=\"{{ item.$n }}\"> ${label(f)}"
-        }
-        .Image => " <input name=\"$n\" type=\"file\" accept=\"image/jpeg,image/png,image/gif,image/webp\">",
+        .Text => "<input value=\"{{ item.$n }}\" maxlength=\"200\" autocomplete=\"off\"$must$focus>",
+        .Email => "<input type=\"email\" value=\"{{ item.$n }}\" autocomplete=\"off\"$must>",
+        .Date => "<input type=\"date\" value=\"{{ item.$n }}\"$must>",
+        .Number => "<input type=\"number\" step=\"1\" value=\"{{ item.$n }}\"$must>",
+        .Long => "<textarea rows=\"5\" maxlength=\"10000\"$must>{{ item.$n }}</textarea>",
+        // The box comes before its label.
+        .YesNo => return "    <label class=\"tick\"><input name=\"$n\" type=\"checkbox\" checked?=\"{{ item.$n }}\"> ${label(f)}</label>\n    <p data-error=\"$n\" role=\"alert\"></p>\n",
+        .Image => "<input type=\"file\" accept=\"image/jpeg,image/png,image/gif,image/webp\">",
         .Choice { of: _ } => {
             let empty = if f.optional { "\n      <option value=\"\"></option>" } else { "" }
             let chosen = if f.optional { "(item.$n.clone() ?? \"\") == choice" } else { "item.$n == choice" }
             let choice = "      @for choice in ${choices_name(f)}\n      <option selected?=\"{{ $chosen }}\">{{ choice }}</option>\n      @end\n"
-            " <select name=\"$n\"$must>$empty\n$choice    </select>"
+            "<select$must>$empty\n$choice    </select>"
         }
         .Item { of: _ } => {
             let chosen = if f.optional { "item.$n.clone() ?? \"\"" } else { "item.$n" }
-            " <select name=\"$n\"$must>\n      <option value=\"\"></option>\n      @for choice in ${thing(f)}_choices\n      <option value=\"{{ choice.id }}\" selected?=\"{{ choice.id == ($chosen) }}\">{{ choice.name }}</option>\n      @end\n    </select>"
+            "<select$must>\n      <option value=\"\"></option>\n      @for choice in ${thing(f)}_choices\n      <option value=\"{{ choice.id }}\" selected?=\"{{ choice.id == ($chosen) }}\">{{ choice.name }}</option>\n      @end\n    </select>"
         }
     }
     let shown = if f.kind is .Image {
         "    @if item.$n is .Some(picture)\n    <a href=\"/api/{{name}}/pictures/{{ picture }}\"><img src=\"/api/{{name}}/pictures/{{ picture }}?size=small\" alt=\"${label(f)}\"></a>\n    <label class=\"tick\"><input name=\"remove_$n\" type=\"checkbox\"> Remove this picture</label>\n    @end\n"
     } else { "" }
-    "$start$input$end$shown    <p data-error=\"$n\" role=\"alert\"></p>\n"
+    "    @field $n \"${label(f)}\"\n    $input\n$shown    @end\n"
 }
 
 /// The field in the list. The first one opens the item.

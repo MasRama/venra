@@ -17,6 +17,15 @@
     ],
     "description": "A view that other namespaces may call"
   },
+  "Field": {
+    "prefix": "@field",
+    "body": [
+      "@field ${1:title} \"${2:Title}\"",
+      "<input value=\"{{ ${3:item.title} }}\"$4>$0",
+      "@end"
+    ],
+    "description": "An input with its label and place for errors"
+  },
   "For": {
     "prefix": "@for",
     "body": [

@@ -91,20 +91,23 @@ priv fn turn_off() -> view.Html { // src/security.venra:106
 
 priv fn password_step(question: str, action: str, danger: bool) -> view.Html { // src/security.venra:112
     let venra_out = view.Markup.new()
-    venra_out.raw("<div class=\"field\">\n  <label for=\"password\">")
-    venra_out.put(question) // src/security.venra:114
-    venra_out.raw("</label>\n  <input id=\"password\" name=\"password\" type=\"password\" class=\"input\" autocomplete=\"current-password\" required autofocus>\n  <p class=\"error\" data-error=\"password\" role=\"alert\"></p>\n</div>\n<div class=\"actions\">\n  <p class=\"error\" data-error role=\"alert\"></p>\n  <a class=\"button\" href=\"/security\">Cancel</a>\n  <button class=\"primary ")
-    venra_out.put(view.when(danger, "danger")) // src/security.venra:121
+    let venra_out3 = view.Markup.new()
+    {
+        venra_out3.raw("<input type=\"password\" class=\"input\" autocomplete=\"current-password\" required autofocus id=\"password\" name=\"password\">\n")
+    }
+    venra_out.put(app.layout.field("password", question, (move venra_out3).html())) // src/security.venra:113
+    venra_out.raw("<div class=\"actions\">\n  <p class=\"error\" data-error role=\"alert\"></p>\n  <a class=\"button\" href=\"/security\">Cancel</a>\n  <button class=\"primary ")
+    venra_out.put(view.when(danger, "danger")) // src/security.venra:119
     venra_out.raw("\">")
-    venra_out.put(action) // src/security.venra:121
+    venra_out.put(action) // src/security.venra:119
     venra_out.raw("</button>\n</div>\n")
     (move venra_out).html()
 }
 
-priv fn codes(email: str) -> view.Html { // src/security.venra:125
+priv fn codes(email: str) -> view.Html { // src/security.venra:123
     let venra_out = view.Markup.new()
     venra_out.raw("<div class=\"codes\" id=\"codes\" hidden>\n  <h3>Save your recovery codes</h3>\n  <p>Each code signs you in once if you lose your authenticator. They are shown only now.</p>\n  <ol data-each=\"recoveryCodes\"><li></li></ol>\n  <div class=\"actions\">\n    <button type=\"button\" class=\"button\" data-press=\"copy\">Copy</button>\n    <button type=\"button\" class=\"button\" data-press=\"download\" value=\"")
-    venra_out.put(email) // src/security.venra:132
+    venra_out.put(email) // src/security.venra:130
     venra_out.raw("\">Download .txt</button>\n    <a class=\"primary\" href=\"/security\">I saved them</a>\n  </div>\n</div>\n")
     (move venra_out).html()
 }

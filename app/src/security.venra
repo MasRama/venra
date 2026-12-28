@@ -110,11 +110,9 @@
 @end
 
 @view password_step(question: str, action: str, danger: bool)
-<div class="field">
-  <label for="password">{{ question }}</label>
-  <input id="password" name="password" type="password" class="input" autocomplete="current-password" required autofocus>
-  <p class="error" data-error="password" role="alert"></p>
-</div>
+@field password question
+<input type="password" class="input" autocomplete="current-password" required autofocus>
+@end
 <div class="actions">
   <p class="error" data-error role="alert"></p>
   <a class="button" href="/security">Cancel</a>

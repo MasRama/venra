@@ -8,7 +8,7 @@ priv fn app_files() -> Vec<(str, str)> {
         ("src/pages.blood", APP_PAGES),
         ("src/pages.venra", APP_PAGE_VIEWS),
         ("src/pages_tests.blood", APP_PAGES_TESTS),
-        ("src/layout.venra", APP_LAYOUT),
+        ("src/layout.venra", "$APP_LAYOUT$APP_FIELD"),
         ("web/style.css", APP_STYLE),
         (".env.example", APP_ENV),
         (".gitignore", APP_IGNORE),
@@ -213,6 +213,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 - Every route names who may call it: `.Public`, `.SignedIn`, `.Permission { slug }`, `.PermissionOrSelf { slug }` or `.Administrator`. Declare a permission before using it.
 - Never edit a migration that has been released. Add another one below it, with a later number.
 - Open every page in a test. In tests and development a page with a misspelled `data-error`, `data-into`, `data-live` or `action` answers 500 and says which names there are.
+- In a form, `@field title "Title"` with an `<input>` without `name` and `@end` writes the name, label and place for errors. How it looks is the view `field` in `src/layout.venra`.
 - Read input with `c.input()` and end with `form.check()?`, so every wrong field is reported at once.
 - Turn a visitor down with `fail venra.missing(..)`, `venra.forbidden()`, `venra.invalid(field, [..])` or `venra.refusal(status, code, message)`. `venra.trouble(..)` is for faults of the application; visitors see a plain 500.
 - A table that points at another one says `REFERENCES "<table>" (id)`. Deleting an item that others still point at is then turned down with 409 by itself.

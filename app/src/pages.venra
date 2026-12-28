@@ -42,11 +42,9 @@ app.topic(<b>"notes.changed"</b>,
 @wrap app.layout.auth("Sign in", "Welcome", "back.", "")
 <form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
   <p class="alert" data-notice role="status"></p>
-  <div class="field">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
-    <p class="error" data-error="email" role="alert"></p>
-  </div>
+  @field email "Email"
+  <input type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
+  @end
   {{ secret("password", "Password", "current-password") }}
   <label class="remember"><input type="checkbox" name="remember"> Remember me for 30 days</label>
   <p class="alert wrong" data-error role="alert"></p>
@@ -63,11 +61,9 @@ app.topic(<b>"notes.changed"</b>,
 @wrap app.layout.auth("Forgot your password", "Choose a new", "password.", "Enter the email you sign in with. We send you a link that works for an hour.")
 <p class="alert" data-notice role="status"></p>
 <form action="/api/auth/forgot-password" method="post" data-then="/sign-in">
-  <div class="field">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
-    <p class="error" data-error="email" role="alert"></p>
-  </div>
+  @field email "Email"
+  <input type="email" class="input" autocomplete="username" placeholder="you@example.com" required autofocus>
+  @end
   <p class="alert wrong" data-error role="alert"></p>
   <button class="submit">Send link</button>
 </form>
@@ -92,11 +88,9 @@ app.topic(<b>"notes.changed"</b>,
 @view code(next: str)
 @wrap app.layout.auth("Enter your code", "Confirm it's", "you.", "Open your authenticator app and enter the 6-digit code for this account.")
 <form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
-  <div class="field">
-    <label for="code">Authentication code</label>
-    <input id="code" name="code" class="input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" spellcheck="false" required autofocus>
-    <p class="error" data-error="code" role="alert"></p>
-  </div>
+  @field code "Authentication code"
+  <input class="input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="123456" spellcheck="false" required autofocus>
+  @end
   <p class="alert wrong" data-error role="alert"></p>
   <button class="submit">Verify and sign in</button>
 </form>
@@ -108,11 +102,9 @@ app.topic(<b>"notes.changed"</b>,
 @view recovery(next: str)
 @wrap app.layout.auth("Enter a recovery code", "Confirm it's", "you.", "Enter one of the recovery codes you saved when you turned on two-factor authentication.")
 <form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
-  <div class="field">
-    <label for="recovery_code">Recovery code</label>
-    <input id="recovery_code" name="recovery_code" class="input code" autocomplete="off" maxlength="32" placeholder="xxxxx-xxxxx" spellcheck="false" required autofocus>
-    <p class="error" data-error="recovery_code" role="alert"></p>
-  </div>
+  @field recovery_code "Recovery code"
+  <input class="input code" autocomplete="off" maxlength="32" placeholder="xxxxx-xxxxx" spellcheck="false" required autofocus>
+  @end
   <p class="alert wrong" data-error role="alert"></p>
   <button class="submit">Verify and sign in</button>
 </form>
@@ -124,16 +116,12 @@ app.topic(<b>"notes.changed"</b>,
 @view register(next: str)
 @wrap app.layout.auth("Create an account", "Create your", "account.", "")
 <form action="/api/auth/register" method="post" data-then="{{ next }}">
-  <div class="field">
-    <label for="name">Name</label>
-    <input id="name" name="name" class="input" autocomplete="name" placeholder="Your full name" required autofocus>
-    <p class="error" data-error="name" role="alert"></p>
-  </div>
-  <div class="field">
-    <label for="email">Email</label>
-    <input id="email" name="email" type="email" class="input" autocomplete="username" placeholder="you@example.com" required>
-    <p class="error" data-error="email" role="alert"></p>
-  </div>
+  @field name "Name"
+  <input class="input" autocomplete="name" placeholder="Your full name" required autofocus>
+  @end
+  @field email "Email"
+  <input type="email" class="input" autocomplete="username" placeholder="you@example.com" required>
+  @end
   {{ secret("password", "Password", "new-password") }}
   {{ secret("password_again", "Confirm password", "new-password", .Some("password")) }}
   <p class="alert wrong" data-error role="alert"></p>

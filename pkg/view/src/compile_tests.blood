@@ -104,6 +104,21 @@ match x { // src/t.venra:2
     assert refused_with("@case .A").contains("directly inside @match")
 }
 
+test "a field gives its input the name" {
+    let code = body("@field due_date \"Due, if any\"\n<input type=\"date\" value=\"{{ x }}\" required>\n<input name=\"other\" type=\"checkbox\">\n@end\n<input>")?
+    for part in [
+        "raw(\"\\\" required id=\\\"due_date\\\" name=\\\"due_date\\\">\\n<input name=\\\"other\\\" type=\\\"checkbox\\\">\\n\")",
+        "venra_out.put(app.layout.field(\"due_date\", \"Due, if any\", (move venra_out1).html())) // src/t.venra:2\n", "raw(\"<input>\\n\")",
+    ] { if !code.contains(part) { assert "$part is missing in $code" == "" } }
+    // Each branch may have an input of its own, and one with an id keeps it.
+    let either = body("@field a \"A\"\n@if x\n<select id=\"b\"></select>\n@else\n<textarea></textarea>\n@end\n@end")?
+    assert either.contains("<select id=\\\"b\\\" name=\\\"a\\\">") && either.contains("<textarea id=\\\"a\\\" name=\\\"a\\\">")
+    assert refused_with("@field\n@end").contains("t.venra:2: Write it as: @field title")
+    assert refused_with("@field title\n<input>\n@end").contains("Write it as: @field title")
+    assert refused_with("@field roles[] \"Roles\"\n@end").contains("Write it as: @field title")
+    assert refused_with("<p>\n@field a \"A\"\n<input name=\"a\">\n@end").contains("t.venra:3: @field a needs an input")
+}
+
 test "tags close where they opened" {
     assert body("<!doctype html>\n<ul><li>One<li>Two</ul><br><hr/><svg viewBox=\"0 0 1 1\"><path d=\"M0 0\"/></svg><p>End")?.contains("Two")
 }

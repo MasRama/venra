@@ -139,49 +139,59 @@ priv fn edit(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, groups: [
 
 priv fn fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool) -> view.Html { // src/roles.venra:118
     let venra_out = view.Markup.new()
-    venra_out.raw("<div class=\"field\">\n  <label for=\"name\">Name</label>\n  <input id=\"name\" name=\"name\" class=\"input\" value=\"")
-    venra_out.put(name) // src/roles.venra:121
-    venra_out.raw("\" maxlength=\"100\" autocomplete=\"off\" required>\n  <p class=\"error\" data-error=\"name\" role=\"alert\"></p>\n</div>\n<div class=\"field\">\n  <label for=\"slug\">Slug</label>\n  <input id=\"slug\" name=\"slug\" class=\"input mono\" value=\"")
-    venra_out.put(slug) // src/roles.venra:126
-    venra_out.raw("\" maxlength=\"100\" autocomplete=\"off\" spellcheck=\"false\" required>\n  <p class=\"error\" data-error=\"slug\" role=\"alert\"></p>\n</div>\n<div class=\"field all\">\n  <label for=\"description\">Description</label>\n  <textarea id=\"description\" name=\"description\" class=\"input\" rows=\"3\" maxlength=\"500\">")
-    venra_out.put(description) // src/roles.venra:131
+    let venra_out7 = view.Markup.new()
+    {
+        venra_out7.raw("<input class=\"input\" value=\"")
+        venra_out7.put(name) // src/roles.venra:120
+        venra_out7.raw("\" maxlength=\"100\" autocomplete=\"off\" required id=\"name\" name=\"name\">\n")
+    }
+    venra_out.put(app.layout.field("name", "Name", (move venra_out7).html())) // src/roles.venra:119
+    let venra_out8 = view.Markup.new()
+    {
+        venra_out8.raw("<input class=\"input mono\" value=\"")
+        venra_out8.put(slug) // src/roles.venra:123
+        venra_out8.raw("\" maxlength=\"100\" autocomplete=\"off\" spellcheck=\"false\" required id=\"slug\" name=\"slug\">\n")
+    }
+    venra_out.put(app.layout.field("slug", "Slug", (move venra_out8).html())) // src/roles.venra:122
+    venra_out.raw("<div class=\"field all\">\n  <label for=\"description\">Description</label>\n  <textarea id=\"description\" name=\"description\" class=\"input\" rows=\"3\" maxlength=\"500\">")
+    venra_out.put(description) // src/roles.venra:127
     venra_out.raw("</textarea>\n  <p class=\"error\" data-error=\"description\" role=\"alert\"></p>\n</div>\n\n")
     {
-        let find = view.held("") // src/roles.venra:135
+        let find = view.held("") // src/roles.venra:131
         venra_out.raw("<fieldset class=\"field all\"")
-        venra_out.attribute("disabled", !may_grant) // src/roles.venra:136
+        venra_out.attribute("disabled", !may_grant) // src/roles.venra:132
         venra_out.raw(" data-v-state=\"{&quot;roles.fields.find&quot;:")
-        venra_out.known(find) // src/roles.venra:136
+        venra_out.known(find) // src/roles.venra:132
         venra_out.raw("}\">\n  <legend>Permissions</legend>\n  <p class=\"hint\">")
-        venra_out.put(if may_grant { "Choose what members of this role can see and do." } else { "Only an administrator can change permissions." }) // src/roles.venra:138
+        venra_out.put(if may_grant { "Choose what members of this role can see and do." } else { "Only an administrator can change permissions." }) // src/roles.venra:134
         venra_out.raw("</p>\n")
-        if may_grant { // src/roles.venra:139
+        if may_grant { // src/roles.venra:135
             venra_out.raw("  \n  <input type=\"search\" class=\"input\" form=\"\"")
             venra_out.raw(" placeholder=\"Find a permission\" aria-label=\"Find a permission\" autocomplete=\"off\" data-v-bind=\"[&quot;$$&quot;,&quot;roles.fields.find&quot;]\"")
-            venra_out.filled(find) // src/roles.venra:141
+            venra_out.filled(find) // src/roles.venra:137
             venra_out.raw(">\n")
         }
         venra_out.raw("  <div class=\"groups\">\n")
-        for group in groups { // src/roles.venra:144
+        for group in groups { // src/roles.venra:140
             venra_out.raw("    <fieldset class=\"group\">\n      <legend class=\"sr-only\">")
-            venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:146
+            venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:142
             venra_out.raw("</legend>\n      <div class=\"group-head\" aria-hidden=\"true\"><span>")
-            venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:147
+            venra_out.put(app.words.phrase(group.resource)) // src/roles.venra:143
             venra_out.raw("</span><span class=\"count\" data-ticked></span></div>\n")
-            for p in group.permissions { // src/roles.venra:148
-                let about = "${group.resource} ${p.name} ${p.description ?? ""}" // src/roles.venra:149
+            for p in group.permissions { // src/roles.venra:144
+                let about = "${group.resource} ${p.name} ${p.description ?? ""}" // src/roles.venra:145
                 venra_out.raw("      <label class=\"grant\"")
-                venra_out.attribute("hidden", !view.finds(about, find)) // src/roles.venra:150
+                venra_out.attribute("hidden", !view.finds(about, find)) // src/roles.venra:146
                 venra_out.raw(" data-v-show=\"{&quot;hidden?&quot;:[&quot;!&quot;,[&quot;finds&quot;,")
-                venra_out.known(about) // src/roles.venra:150
+                venra_out.known(about) // src/roles.venra:146
                 venra_out.raw(",[&quot;$$&quot;,&quot;roles.fields.find&quot;]]]}\">\n        <input type=\"checkbox\" name=\"permissions[]\" value=\"")
-                venra_out.put(p.slug) // src/roles.venra:151
+                venra_out.put(p.slug) // src/roles.venra:147
                 venra_out.raw("\"")
-                venra_out.attribute("checked", granted.contains(p.slug)) // src/roles.venra:151
+                venra_out.attribute("checked", granted.contains(p.slug)) // src/roles.venra:147
                 venra_out.raw(">\n        <span>")
-                venra_out.put(p.name) // src/roles.venra:152
+                venra_out.put(p.name) // src/roles.venra:148
                 venra_out.raw("<small>")
-                venra_out.put(p.description) // src/roles.venra:152
+                venra_out.put(p.description) // src/roles.venra:148
                 venra_out.raw("</small></span>\n      </label>\n")
             }
             venra_out.raw("    </fieldset>\n")

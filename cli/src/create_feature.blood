@@ -91,6 +91,11 @@ priv fn add_links(links: str) needs { std.sys.Fs, std.sys.Stdio } fails { Proble
         }
         .None => say("Add this link to your layout:\n$links"),
     }
+    let now = std.sys.Fs.read_text(LAYOUT) ?? { fail problem("Cannot read $LAYOUT.") }
+    if !now.contains("view field(") {
+        std.sys.Fs.write_atomic(LAYOUT, "${now.trim_end()}\n$APP_FIELD")?
+        say("Added the view for @field to $LAYOUT")
+    }
     let _ = update_views(true)?
 }
 

@@ -107,79 +107,93 @@ pub fn face(name: str, avatar: Option<str>) -> view.Html { // src/layout.venra:9
     (move venra_out).html()
 }
 
-pub fn auth(title: str, heading: str, highlight: str, lede: str, body: view.Html) -> view.Html { // src/layout.venra:104
+pub fn field(name: str, label: str, body: view.Html) -> view.Html { // src/layout.venra:104
+    let venra_out = view.Markup.new()
+    venra_out.raw("<div class=\"field\">\n  <label for=\"")
+    venra_out.put(name) // src/layout.venra:106
+    venra_out.raw("\">")
+    venra_out.put(label) // src/layout.venra:106
+    venra_out.raw("</label>\n")
+    venra_out.put(body) // src/layout.venra:107
+    venra_out.raw("\n  <p class=\"error\" data-error=\"")
+    venra_out.put(name) // src/layout.venra:108
+    venra_out.raw("\" role=\"alert\"></p>\n</div>\n")
+    (move venra_out).html()
+}
+
+pub fn auth(title: str, heading: str, highlight: str, lede: str, body: view.Html) -> view.Html { // src/layout.venra:113
     let venra_out = view.Markup.new()
     let venra_out2 = view.Markup.new()
     {
         venra_out2.raw("<div class=\"auth\">\n  <header>\n    <a href=\"/\" aria-label=\"Venra home\">")
-        venra_out2.put(logo()) // src/layout.venra:108
+        venra_out2.put(logo()) // src/layout.venra:117
         venra_out2.raw("</a>\n    ")
-        venra_out2.put(theme_button()) // src/layout.venra:109
+        venra_out2.put(theme_button()) // src/layout.venra:118
         venra_out2.raw("\n    <a href=\"/\">Back to site</a>\n  </header>\n  <main class=\"auth-body\">\n    <div class=\"auth-story\">\n      <strong>One program.<br><em>Your features.</em></strong>\n      <p>The example application for Venra, a web framework in Blood.</p>\n    </div>\n    <section class=\"auth-panel\">\n      <h1>")
-        venra_out2.put(heading) // src/layout.venra:118
+        venra_out2.put(heading) // src/layout.venra:127
         venra_out2.raw(" <em>")
-        venra_out2.put(highlight) // src/layout.venra:118
+        venra_out2.put(highlight) // src/layout.venra:127
         venra_out2.raw("</em></h1>\n")
-        if lede.len() > 0 { // src/layout.venra:119
+        if lede.len() > 0 { // src/layout.venra:128
             venra_out2.raw("      <p>")
-            venra_out2.put(lede) // src/layout.venra:120
+            venra_out2.put(lede) // src/layout.venra:129
             venra_out2.raw("</p>\n")
         }
-        venra_out2.put(body) // src/layout.venra:122
+        venra_out2.put(body) // src/layout.venra:131
         venra_out2.raw("\n    </section>\n  </main>\n  <footer><span>Venra</span><a href=\"https://github.com/MasRama/venra\">Source</a></footer>\n</div>\n")
     }
-    venra_out.put(document(title, (move venra_out2).html())) // src/layout.venra:105
+    venra_out.put(document(title, (move venra_out2).html())) // src/layout.venra:114
     (move venra_out).html()
 }
 
-pub fn plain_header() -> view.Html { // src/layout.venra:130
+pub fn plain_header() -> view.Html { // src/layout.venra:139
     let venra_out = view.Markup.new()
     venra_out.raw("<header class=\"header\">\n  <div class=\"header-frame\">\n    <a href=\"/\" aria-label=\"Venra home\">")
-    venra_out.put(logo()) // src/layout.venra:133
+    venra_out.put(logo()) // src/layout.venra:142
     venra_out.raw("</a>\n    <div class=\"header-actions\">\n      ")
-    venra_out.put(theme_button()) // src/layout.venra:135
+    venra_out.put(theme_button()) // src/layout.venra:144
     venra_out.raw("\n      <a class=\"header-link\" href=\"https://github.com/MasRama/venra\">GitHub</a>\n    </div>\n  </div>\n</header>\n")
     (move venra_out).html()
 }
 
-pub fn missing_page(status: u64, message: str) -> view.Html { // src/layout.venra:142
+pub fn missing_page(status: u64, message: str) -> view.Html { // src/layout.venra:151
     let venra_out = view.Markup.new()
     let venra_out3 = view.Markup.new()
     {
         venra_out3.raw("<main class=\"missing\">\n  <a href=\"/\" aria-label=\"Venra home\">")
-        venra_out3.put(logo()) // src/layout.venra:145
+        venra_out3.put(logo()) // src/layout.venra:154
         venra_out3.raw("</a>\n  <div>\n    <strong aria-hidden=\"true\">")
-        venra_out3.put(status) // src/layout.venra:147
+        venra_out3.put(status) // src/layout.venra:156
         venra_out3.raw("<em>.</em></strong>\n    <h1>")
-        venra_out3.put(message) // src/layout.venra:148
+        venra_out3.put(message) // src/layout.venra:157
         venra_out3.raw("</h1>\n    <a href=\"/\" class=\"primary\">Return home</a>\n  </div>\n</main>\n")
     }
-    venra_out.put(document(message, (move venra_out3).html())) // src/layout.venra:143
+    venra_out.put(document(message, (move venra_out3).html())) // src/layout.venra:152
     (move venra_out).html()
 }
 
-pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> view.Html { // src/layout.venra:156
+pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> view.Html { // src/layout.venra:165
     let venra_out = view.Markup.new()
     venra_out.raw("<nav class=\"pager\" aria-label=\"Pages\">\n")
-    if number > 1 { // src/layout.venra:158
+    if number > 1 { // src/layout.venra:167
         venra_out.raw("  <a class=\"button small\" href=\"")
-        venra_out.link("$path?page=${number - 1}$query") // src/layout.venra:159
+        venra_out.link("$path?page=${number - 1}$query") // src/layout.venra:168
         venra_out.raw("\" data-into=\"")
-        venra_out.put(list) // src/layout.venra:159
+        venra_out.put(list) // src/layout.venra:168
         venra_out.raw("\">← Previous</a>\n")
     } else {
         venra_out.raw("  <span class=\"button small\" aria-disabled=\"true\">← Previous</span>\n")
     }
     venra_out.raw("  <span>Page ")
-    venra_out.put(number) // src/layout.venra:163
+    venra_out.put(number) // src/layout.venra:172
     venra_out.raw(" of ")
-    venra_out.put(last) // src/layout.venra:163
+    venra_out.put(last) // src/layout.venra:172
     venra_out.raw("</span>\n")
-    if number < last { // src/layout.venra:164
+    if number < last { // src/layout.venra:173
         venra_out.raw("  <a class=\"button small\" href=\"")
-        venra_out.link("$path?page=${number + 1}$query") // src/layout.venra:165
+        venra_out.link("$path?page=${number + 1}$query") // src/layout.venra:174
         venra_out.raw("\" data-into=\"")
-        venra_out.put(list) // src/layout.venra:165
+        venra_out.put(list) // src/layout.venra:174
         venra_out.raw("\">Next →</a>\n")
     } else {
         venra_out.raw("  <span class=\"button small\" aria-disabled=\"true\">Next →</span>\n")
@@ -188,18 +202,18 @@ pub fn pager(path: str, query: str, number: i64, last: i64, list: str) -> view.H
     (move venra_out).html()
 }
 
-pub fn also_editing(topic: str, names: str, what: str) -> view.Html { // src/layout.venra:173
+pub fn also_editing(topic: str, names: str, what: str) -> view.Html { // src/layout.venra:182
     let venra_out = view.Markup.new()
     venra_out.raw("<div id=\"editors\" data-live=\"")
-    venra_out.put(topic) // src/layout.venra:174
+    venra_out.put(topic) // src/layout.venra:183
     venra_out.raw("\">\n")
-    if names.len() > 0 { // src/layout.venra:175
+    if names.len() > 0 { // src/layout.venra:184
         venra_out.raw("  <p class=\"alert live\" role=\"status\">")
-        venra_out.put(names) // src/layout.venra:176
+        venra_out.put(names) // src/layout.venra:185
         venra_out.raw(" ")
-        venra_out.put(if names.contains(", ") { "are" } else { "is" }) // src/layout.venra:176
+        venra_out.put(if names.contains(", ") { "are" } else { "is" }) // src/layout.venra:185
         venra_out.raw(" also editing this ")
-        venra_out.put(what) // src/layout.venra:176
+        venra_out.put(what) // src/layout.venra:185
         venra_out.raw(".</p>\n")
     }
     venra_out.raw("</div>\n")
