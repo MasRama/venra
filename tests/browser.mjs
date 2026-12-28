@@ -311,6 +311,19 @@ test('an update from the server leaves lists of the browser alone', async () => 
   assert.equal(await page.run('document.querySelector("#tasks ul").innerText'), 'Nothing left in Bandung');
 });
 
+test('someone who may edit roles but not what they allow saves a role as it was', async () => {
+  const { data } = await admin.api('POST', '/api/roles', { name: 'Role editor', slug: 'role-editor', permissions: ['users.view', 'roles.view', 'roles.edit'] });
+  await admin.api('POST', '/api/users', { name: 'Gita', email: 'gita@venra.local', password: 'password1', roles: ['role-editor'] });
+  const gita = await visitor();
+  await gita.signIn('gita@venra.local', 'password1');
+  await gita.open(`/roles/${data.role.id}`);
+  await gita.type('[name=name]', 'Editor of roles');
+  await gita.click('#role .primary');
+  await gita.until('location.pathname === "/roles" && document.body.innerText.includes("Editor of roles")');
+  const after = await admin.run('fetch("/api/roles").then((answer) => answer.json())');
+  assert.equal(after.data.roles.find((role) => role.slug === 'role-editor').permissions.length, 3);
+});
+
 test('a forgotten password is replaced through the link in a message', async () => {
   const dewi = await visitor();
   await dewi.open('/sign-in');

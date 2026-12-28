@@ -29,7 +29,7 @@ function fields(form, submitter) {
     else out[name] = value;
   }
   for (const input of form.elements) {
-    if (!input.name || input.disabled) continue;
+    if (!input.name || input.matches(':disabled')) continue;
     if (input.dataset.match) delete out[input.name];
     else if (input.type === 'checkbox' && !input.hasAttribute('value')) out[input.name] = input.checked;
     else if (input.type === 'checkbox' && input.name.endsWith('[]')) out[input.name.slice(0, -2)] ??= [];
