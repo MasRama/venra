@@ -1,0 +1,63 @@
+namespace venra
+
+@derive(std.Json)
+priv struct Receipt { id: str }
+
+/// Asks a bank to take a payment, in a job.
+layer Payments: Feature needs { Feature, Runtime, sql.Db, http.Call } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("payments")
+        app.migration("1_payments.sql", "CREATE TABLE payments (receipt TEXT);")
+        app.job("charge")
+    }
+    fn work(feature: str, job: str, data: str) fails { Trouble, sql.Error } {
+        if feature != "payments" { return Feature.work(feature, job, data)? }
+        let answer = call_service(ServiceCall {
+            method: .Post,
+            url: "https://bank.example/charges?key=secret",
+            headers: [("Authorization", "Bearer key")],
+            body: data.clone(),
+        })?
+        let receipt = std.json.decode<Receipt>(answer) ?? { fail trouble("The bank sent no receipt") }
+        let _ = sql"INSERT INTO payments (receipt) VALUES (${receipt.id})".exec()?
+    }
+    ..
+}
+
+test "a job asks another service, and is tried again when that fails" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        http.Client.Stub(http.ClientStubConfig.empty()),
+        http.Call.FromClient,
+        Payments,
+    } {
+        try_out()?
+        http.ClientStubCtrl.on_post("/charges", 402, "{\"error\":\"no money\"}")
+        enqueue("payments/charge", "{\"amount\":5}")?
+        assert run_jobs()? == 1
+        assert sql"SELECT error FROM _venra_jobs".scalar<str>()? == "https://bank.example/charges answered 402: {\"error\":\"no money\"}"
+
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/charges", 201, "{\"id\":\"r1\"}")
+        let _ = sql"UPDATE _venra_jobs SET run_at = 0".exec()?
+        assert run_jobs()? == 1 && run_jobs()? == 0
+        assert sql"SELECT receipt FROM payments".scalar<str>()? == "r1"
+        let sent = http.ClientStubCtrl.requests()[1].clone()
+        assert sent.headers.get("content-type") == .Some("application/json") && sent.headers.get("authorization") == .Some("Bearer key")
+    }
+}
+
+test "a call that cannot be made says why" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), http.Call.FromClient } {
+        for call in [ServiceCall { url: "https://nowhere.example/a?key=secret" }, ServiceCall { url: "https://bank.example", headers: [("X-Key", "two\nlines")] }] {
+            let why = try { call_service(call)? } catch { Trouble { what } => what }
+            assert why.contains(".example") && !why.contains("secret") && !why.contains("two")
+        }
+    }
+}

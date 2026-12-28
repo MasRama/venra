@@ -1,0 +1,56 @@
+namespace venra
+
+/// How `http.Client.Reactor` treats other services: during development it also reaches servers on this
+/// machine and those without TLS.
+pub fn client_options(config: Config) -> http.ClientReactorConfig {
+    http.ClientReactorConfig { allow_http: !config.production(), allow_private_ips: !config.production() }
+}
+
+/// A request to another service.
+pub struct ServiceCall {
+    pub method: http.Method = .Get,
+    pub url: str,
+    /// Such as `("Authorization", "Bearer $key")`.
+    pub headers: Vec<(str, str)> = [],
+    /// Sent as JSON, unless `headers` names another `Content-Type`.
+    pub body: str = "",
+    /// How long the whole call may take.
+    pub timeout_ms: u64 = 15_000,
+}
+
+/// The largest answer of a service that is read.
+priv const MAX_SERVICE_ANSWER: u64 = 4_194_304
+
+/// `url` without its query, which may hold a key that does not belong in a log.
+priv fn without_query(url: str) -> str { url[0..std.text.find(url, "?") ?? url.len()].clone() }
+
+/// Enough of an answer to see what is wrong.
+priv fn beginning(text: str) -> str {
+    let out: str = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == 300 { break }
+        std.text.push_scalar(mut out, c)
+        count = count + 1
+    }
+    out
+}
+
+/// Asks another service and returns the text of its answer. Fails when it cannot be reached, takes too
+/// long, or answers with anything but a status from 200 to 299. In a job, the failure is kept and the job is tried again.
+pub fn call_service(call: ServiceCall) -> str needs { http.Call } fails { Trouble } {
+    let place = without_query(call.url)
+    let limits = http.ClientTimeout { connect_ms: std.num.min(5000, call.timeout_ms), headers_ms: call.timeout_ms, total_ms: call.timeout_ms, idle_ms: call.timeout_ms }
+    let req = http.ClientRequest.new(call.method, call.url).with_timeout(limits).with_max_response_bytes(MAX_SERVICE_ANSWER)
+    if call.body.len() > 0 {
+        req = (move req).with_text_body(call.body)
+        if !call.headers.any({ h => std.text.eq_ignore_ascii_case(h.0, "content-type") }) {
+            req = (move req).with_header("Content-Type", "application/json") catch { _ => fail trouble("Cannot ask $place") }
+        }
+    }
+    for h in call.headers { req = (move req).with_header(h.0, h.1) catch { _ => fail trouble("The header ${h.0} for $place has characters that do not fit in a header") } }
+    let answer = http.Call.execute(req) catch { e => fail trouble(std.text.replace(e.describe(), call.url, place)) }
+    let text = std.text.from_utf8_lossy(answer.body)
+    if !answer.is_ok() { fail trouble("$place answered ${answer.status}: ${beginning(trimmed(text))}") }
+    text
+}

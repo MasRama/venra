@@ -82,6 +82,8 @@ Before a route runs, the framework has applied rate limits, CSRF, the session, t
 
 `venra.enqueue("reports/build", data)` puts a declared job in line in the database, so it survives a restart. One that fails is tried again after 1, 5, 25 and 125 minutes; after the fifth time it stays with its error, and `doctor` tells.
 
+`venra.call_service(venra.ServiceCall { url, headers, body })` asks another service, such as one for payments or messages. In a job, a failed call is tried again too. [How to talk to other services](docs/services.md).
+
 `venra.send_mail(venra.Mail { to, subject, text })` puts a message in line. It is sent with `curl` to the server in `MAIL_URL`; without one, it goes to the log during development. With `html`, a view can be a message too. A sign-in lasts a day, or 30 days with "Remember me". People who forgot their password get a link by mail, on the pages every new application has.
 
 ## Views
