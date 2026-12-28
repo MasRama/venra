@@ -98,6 +98,7 @@ pub fn create_app(order: Order) -> u8 needs { std.sys.Fs, std.sys.Process, std.s
     say("""
 Next:
   cd ${order.folder}
+  venra make accounts
   venra make feature products name price:number notes:long:optional
   blood run app.main -- setup
   venra dev

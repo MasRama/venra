@@ -253,6 +253,7 @@ form[aria-busy="true"] button { opacity: .6; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 main > form, fieldset { display: grid; gap: 1.25rem; }
 main > form { max-width: 40rem; margin-bottom: 1.5rem; }
+:is(input, select, textarea):disabled { opacity: .7; }
 fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .tick { display: flex; align-items: center; gap: .625rem; }
 .top, .actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.5rem; }
@@ -261,11 +262,15 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 [data-error] { margin: 0; color: var(--wrong); }
 [data-notice] { margin: 0; color: var(--accent); }
 :is([data-error], [data-notice]):empty { display: none; }
+.hint { margin: -.75rem 0 0; color: var(--muted); font-size: .875rem; }
+.ticks { gap: .75rem; }
+legend { margin-bottom: .75rem; padding: 0; font-weight: 500; }
 fieldset [data-error] { margin-top: -.75rem; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: .75rem 1.5rem .75rem 0; border-bottom: 1px solid var(--line); text-align: start; white-space: nowrap; }
 th { color: var(--muted); font-size: .875rem; font-weight: 500; }
+.wrap td { white-space: normal; }
 td:first-child { min-width: 10rem; font-weight: 500; white-space: normal; }
 :is(th, td):last-child { padding-inline-end: 0; }
 .number { text-align: end; }

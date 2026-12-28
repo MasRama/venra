@@ -70,6 +70,30 @@ pub fn with_link(layout: str, link: str) -> Option<str> {
     if added { .Some(out) } else { .None }
 }
 
+/// Adds `links` to the menu of the application and brings the views up to date.
+priv fn add_links(links: str) needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let layout = std.sys.Fs.read_text(LAYOUT) ?? { fail problem("Cannot read $LAYOUT.") }
+    match with_link(layout, links) {
+        .Some(changed) => {
+            std.sys.Fs.write_atomic(LAYOUT, changed)?
+            say("Added a link to $LAYOUT")
+        }
+        .None => say("Add this link to your layout:\n$links"),
+    }
+    let _ = update_views(true)?
+}
+
+/// Stacks `layer` on the features in `main`.
+priv fn add_layer(main: str, layer: str) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    match with_layer(main, layer) {
+        .Some(changed) => {
+            std.sys.Fs.write_atomic(MAIN, changed)?
+            say("Added $layer to $MAIN")
+        }
+        .None => say("Add this line to the layers in $MAIN, after venra.Auth:\n    $layer,"),
+    }
+}
+
 /// Adds a feature with the fields in `words` to the application in the current folder. Nothing that exists is overwritten.
 pub fn create_feature(name: str, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     check_feature_name(name)?
@@ -95,24 +119,7 @@ pub fn create_feature(name: str, words: [str]) -> u8 needs { std.sys.Fs, std.sys
         std.sys.Fs.write_atomic(f.0, std.text.replace(filled(text, name), "{{stamp}}", time))?
         say("Created ${f.0}")
     }
-    if pages {
-        let layout = std.sys.Fs.read_text(LAYOUT) ?? { fail problem("Cannot read $LAYOUT.") }
-        let link = filled(FEATURE_LINK, name)
-        match with_link(layout, link) {
-            .Some(changed) => {
-                std.sys.Fs.write_atomic(LAYOUT, changed)?
-                say("Added a link to $LAYOUT")
-            }
-            .None => say("Add this link to your layout:\n$link"),
-        }
-        let _ = update_views(true)?
-    }
-    match with_layer(main, layer) {
-        .Some(changed) => {
-            std.sys.Fs.write_atomic(MAIN, changed)?
-            say("Added $layer to $MAIN")
-        }
-        .None => { say("Add this line to the layers in $MAIN, after venra.Auth:\n    $layer,") }
-    }
+    if pages { add_links(filled(FEATURE_LINK, name))? }
+    add_layer(main, layer)?
     0
 }

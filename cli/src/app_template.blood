@@ -123,6 +123,7 @@ An application on Venra for Blood. The framework is a dependency in `package.blo
 blood pkg fetch              # after a fresh clone
 blood run app.main -- setup  # database and first administrator
 venra dev                    # http://localhost:5555, built again after every change
+venra make accounts          # pages for users and roles
 venra make feature products name price:number status:draft/ready notes:long:optional
 blood test
 venra doctor
@@ -187,6 +188,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 | | |
 | --- | --- |
 | `venra make feature <name> <field>..` | Start here for anything with its own table. `venra make feature` alone lists the kinds of fields |
+| `venra make accounts` | Pages to add people, reset passwords and set what each role allows. Run it once, as soon as a second person uses the application |
 | `venra views` | Turns the `.venra` files into Blood. Run it after changing one, before `blood check` |
 | `blood check` | Types, effects and routes. Takes seconds; run it after every change |
 | `blood test`, `blood test -k <text>` | All tests, or those whose name contains the text |

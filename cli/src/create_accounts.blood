@@ -1,0 +1,21 @@
+namespace cli
+
+/// Adds the pages for users and roles to the application in the current folder. Nothing that exists is overwritten.
+pub fn create_accounts() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if !std.sys.Fs.exists(MAIN)? { fail problem("There is no $MAIN here. Run this in the folder of a Venra application.") }
+    if !std.sys.Fs.exists(LAYOUT)? { fail problem("There is no $LAYOUT for these pages. An application with a separate frontend builds its own on venra.list_accounts and /api/roles.") }
+    let files: [(str, str); 3] = [
+        ("src/accounts.blood", ACCOUNTS),
+        ("src/accounts_tests.blood", ACCOUNTS_TESTS),
+        ("src/accounts.venra", ACCOUNTS_VIEWS),
+    ]
+    for f in files { if std.sys.Fs.exists(f.0)? { fail problem("${f.0} already exists; nothing was overwritten.") } }
+    let main = std.sys.Fs.read_text(MAIN) ?? { fail problem("Cannot read $MAIN.") }
+    for f in files {
+        std.sys.Fs.write_atomic(f.0, f.1)?
+        say("Created ${f.0}")
+    }
+    add_links(ACCOUNTS_LINKS)?
+    add_layer(main, "app.accounts.Accounts")?
+    0
+}
