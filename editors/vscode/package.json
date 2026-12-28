@@ -2,7 +2,7 @@
   "name": "venra",
   "displayName": "Venra",
   "description": "Syntax highlighting, folding and snippets for .venra views",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "masrama",
   "license": "MIT",
   "icon": "icon.png",

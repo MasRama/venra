@@ -1,5 +1,28 @@
 # Changelog
 
+## [0.3.0](https://github.com/MasRama/venra/compare/v0.2.0...v0.3.0) (2026-12-28)
+
+
+### Features
+
+* a field directive in views writes the name, label and place for errors of an input ([#33](https://github.com/MasRama/venra/issues/33)) ([2eb73aa](https://github.com/MasRama/venra/commit/2eb73aa59e74896d666b463060a8c93bf750257e))
+* answers in pieces, text fields next to files, and API keys ([#22](https://github.com/MasRama/venra/issues/22)) ([f610db1](https://github.com/MasRama/venra/commit/f610db1aab0d84aa047c745913d547faced907c9))
+* ask other services from a job with venra.call_service ([#29](https://github.com/MasRama/venra/issues/29)) ([371b9fa](https://github.com/MasRama/venra/commit/371b9faa651c7435684d5d467494c94a7d67ff40))
+* **cli:** pages for users and roles with venra make accounts ([#25](https://github.com/MasRama/venra/issues/25)) ([4d45e30](https://github.com/MasRama/venra/commit/4d45e303b1eed7a88bdd697a20afed1af2a6542d))
+* fields that point at items of other features ([#27](https://github.com/MasRama/venra/issues/27)) ([38dd67c](https://github.com/MasRama/venra/commit/38dd67cac7371ad4b4e416084fbe4dddfe95f9d3))
+* find misspelled fields, parts, topics and routes in a page ([#32](https://github.com/MasRama/venra/issues/32)) ([846052c](https://github.com/MasRama/venra/commit/846052cb9b69df59e87ac692a546c516520490ff))
+* image fields, and photos stored the way up they were taken ([#30](https://github.com/MasRama/venra/issues/30)) ([11a1f63](https://github.com/MasRama/venra/commit/11a1f63685f0c8253b03737afaa7c95c76742a42))
+* plain HTML forms, a sign-in page of your own, and sign-in through another service ([#21](https://github.com/MasRama/venra/issues/21)) ([e3534b8](https://github.com/MasRama/venra/commit/e3534b8bef7c5198eae8d5fcb6faa6e0bbbfd5b3))
+* public addresses, headers of your own and APIs with their own keys ([#19](https://github.com/MasRama/venra/issues/19)) ([62a68a2](https://github.com/MasRama/venra/commit/62a68a2e001e8037c364412be1017f5b69133d1b))
+* remember a sign-in for 30 days only when asked ([#24](https://github.com/MasRama/venra/issues/24)) ([c06171d](https://github.com/MasRama/venra/commit/c06171d38b970104f4cd2dbc5d3a0599549fc0a4))
+
+
+### Bug Fixes
+
+* leave out fields of a disabled group when a form is sent ([#26](https://github.com/MasRama/venra/issues/26)) ([2070b59](https://github.com/MasRama/venra/commit/2070b5966a11717cb6772b4519aea5116687f112))
+* let only administrators delete an administrator ([#31](https://github.com/MasRama/venra/issues/31)) ([f68d477](https://github.com/MasRama/venra/commit/f68d477e6e9ff69e2f98667a14422f6b5467fcea))
+* let rate limits forget addresses in time ([#23](https://github.com/MasRama/venra/issues/23)) ([51201f8](https://github.com/MasRama/venra/commit/51201f8f029ff5126a6bef3bcdd420955e8e17d7))
+
 ## [0.2.0](https://github.com/MasRama/venra/compare/v0.1.0...v0.2.0) (2026-12-26)
 
 
