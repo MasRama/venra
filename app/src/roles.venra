@@ -116,16 +116,12 @@
 @end
 
 @view fields(name: str, slug: str, description: str, granted: Vec<str>, groups: [Group], may_grant: bool)
-<div class="field">
-  <label for="name">Name</label>
-  <input id="name" name="name" class="input" value="{{ name }}" maxlength="100" autocomplete="off" required>
-  <p class="error" data-error="name" role="alert"></p>
-</div>
-<div class="field">
-  <label for="slug">Slug</label>
-  <input id="slug" name="slug" class="input mono" value="{{ slug }}" maxlength="100" autocomplete="off" spellcheck="false" required>
-  <p class="error" data-error="slug" role="alert"></p>
-</div>
+@field name "Name"
+<input class="input" value="{{ name }}" maxlength="100" autocomplete="off" required>
+@end
+@field slug "Slug"
+<input class="input mono" value="{{ slug }}" maxlength="100" autocomplete="off" spellcheck="false" required>
+@end
 <div class="field all">
   <label for="description">Description</label>
   <textarea id="description" name="description" class="input" rows="3" maxlength="500">{{ description }}</textarea>

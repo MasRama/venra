@@ -82,7 +82,7 @@
   ],
   "folding": {
     "markers": {
-      "start": "^\\s*@(?:(?:pub )?view|for|if|match|wrap|slot)\\b",
+      "start": "^\\s*@(?:(?:pub )?view|for|if|match|wrap|field|slot)\\b",
       "end": "^\\s*@end\\b"
     }
   },

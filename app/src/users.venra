@@ -106,22 +106,16 @@
     <a href="/users" class="close" aria-label="Close">×</a>
   </div>
   <form class="fields" action="/api/users" method="post" data-then="/users">
-    <div class="field">
-      <label for="name">Name</label>
-      <input id="name" name="name" class="input" autocomplete="off" required autofocus>
-      <p class="error" data-error="name" role="alert"></p>
-    </div>
-    <div class="field">
-      <label for="email">Email</label>
-      <input id="email" name="email" type="email" class="input" autocomplete="off" required>
-      <p class="error" data-error="email" role="alert"></p>
-    </div>
-    <div class="field">
-      <label for="password">Password</label>
-      <input id="password" name="password" type="password" class="input" autocomplete="new-password" required>
-      <p class="hint">Required; use at least 8 characters.</p>
-      <p class="error" data-error="password" role="alert"></p>
-    </div>
+    @field name "Name"
+    <input class="input" autocomplete="off" required autofocus>
+    @end
+    @field email "Email"
+    <input type="email" class="input" autocomplete="off" required>
+    @end
+    @field password "Password"
+    <input type="password" class="input" autocomplete="new-password" required>
+    <p class="hint">Required; use at least 8 characters.</p>
+    @end
     {{ role_choices(choices, []) }}
     <p class="alert wrong all" data-error role="alert"></p>
     <div class="sheet-foot all"><button class="primary">Create user</button><a href="/users" class="plain">Cancel</a></div>
@@ -144,19 +138,15 @@
   <form class="fields" id="user" action="/api/users/{{ user.id }}" method="post" data-method="put" data-then="/users" data-live="users.changed" data-editing="/api/users/{{ user.id }}/editing">
     <input type="hidden" name="revision" value="{{ user.revision }}" data-number>
     <p class="alert said all" data-notice role="status"></p>
-    <div class="field">
-      <label for="name">Name</label>
-      <input id="name" name="name" class="input" value="{{ user.name }}" autocomplete="off" required>
-      <p class="error" data-error="name" role="alert"></p>
-    </div>
-    <div class="field">
-      <label for="email">Email</label>
-      <input id="email" name="email" type="email" class="input" value="{{ user.email }}" autocomplete="off" required disabled?="{{ !own && !me.admin }}">
-      @if !own && !me.admin
-      <p class="hint">Only an administrator can change what someone signs in with.</p>
-      @end
-      <p class="error" data-error="email" role="alert"></p>
-    </div>
+    @field name "Name"
+    <input class="input" value="{{ user.name }}" autocomplete="off" required>
+    @end
+    @field email "Email"
+    <input type="email" class="input" value="{{ user.email }}" autocomplete="off" required disabled?="{{ !own && !me.admin }}">
+    @if !own && !me.admin
+    <p class="hint">Only an administrator can change what someone signs in with.</p>
+    @end
+    @end
     {{ role_choices(choices, held) }}
     @if own
     <p class="hint all">Change your own password from <a href="/profile#security">Profile</a> so the current password can be verified.</p>

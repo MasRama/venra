@@ -29,6 +29,9 @@ priv enum Block {
 /// `tags` is how many tags were open where the block began. It must leave as many open.
 priv struct Open { block: Block, line: u64, tags: u64 = 0, roots: u64 = 0 }
 
+/// An `@field` that is open. `given` once its input got the name.
+priv struct FieldName { name: str, depth: u64, given: bool = false }
+
 /// `held` tells that something ends with it, so its closing tag has to be there.
 priv struct Tag { name: str, line: u64, held: bool = false }
 
@@ -37,6 +40,9 @@ priv struct Writer {
     file: str, code: str, literal: str, outs: Vec<u64>, count: u64, open: Vec<Open>, tags: Vec<Tag>, line: u64 = 1,
     /// Where the states of this view are found: `notes.page.`
     module: str = "", prefix: str = "",
+    /// The view that draws a field: `app.layout.field`
+    frame: str = "",
+    fields: Vec<FieldName> = [],
     states: Vec<Held> = [],
     /// `@state` was read, and its element comes next.
     waiting: bool = false,
@@ -218,8 +224,17 @@ priv fn Writer.finish_tag(mut w: Writer, s: Scan) fails { Mistake } {
         w.computed = []
         w.functions = []
     }
+    let input = s.tag == "input" || s.tag == "select" || s.tag == "textarea"
+    // Other inputs in a field, such as a checkbox to remove its picture, have a name of their own.
+    if input && w.fields.len() > 0 && !w.attrs.contains("name") {
+        let at = w.fields.len() - 1
+        let name = w.fields[at].name.clone()
+        if !w.attrs.contains("id") { w.literal.push(" id=\"$name\"") }
+        w.literal.push(" name=\"$name\"")
+        w.fields[at].given = true
+    }
     if w.bound is .Some(path) {
-        if !(s.tag == "input" || s.tag == "select" || s.tag == "textarea") { fail mistake("bind belongs on an input, select or textarea") }
+        if !input { fail mistake("bind belongs on an input, select or textarea") }
         let plain = s.tag == "input" && w.kind != "radio" && w.kind != "checkbox"
         if plain && w.attrs.contains("value") { fail mistake("bind fills this field, so it cannot have a value too") }
         w.literal.push(" data-v-bind=\"")
@@ -349,6 +364,8 @@ priv fn after(line: str, word: str) -> Option<str> {
 }
 
 priv fn needs_text(rest: str, example: str) fails { Mistake } { if rest.len() == 0 { fail mistake("Write it as: $example") } }
+
+priv fn trimmed_from(text: str, at: u64) -> str { std.text.trim(part(text, at, text.len())) }
 
 /// Starts the names of the element that comes next, unless a line before did.
 priv fn Writer.wait(mut w: Writer) {
@@ -612,8 +629,16 @@ priv fn directive(mut w: Writer, line: str) fails { Mistake } {
         needs_text(rest, "@let total = items.len")?
         w.flush()
         w.write_from("let $rest")
-    } else if after(line, "@wrap") is .Some(rest) {
-        if !rest.ends_with(")") { fail mistake("Write it as: @wrap app.layout.shell(title)") }
+    } else if after(line, "@wrap") is .Some(_) || after(line, "@field") is .Some(_) {
+        // A field is wrapped in the application's own view for it.
+        let rest = after(line, "@wrap") ?? ""
+        if after(line, "@field") is .Some(field) {
+            let name = field.split(" ")[0].clone()
+            let label = trimmed_from(field, name.len())
+            if !is_name(name) || label.len() == 0 { fail mistake("Write it as: @field title \"Title\"") }
+            rest = "${w.frame}(\"$name\", $label)"
+            w.fields.push(FieldName { name, depth: w.open.len() })
+        } else if !rest.ends_with(")") { fail mistake("Write it as: @wrap app.layout.shell(title)") }
         w.flush()
         w.count = w.count + 1
         let id = w.count
@@ -655,6 +680,15 @@ priv fn directive(mut w: Writer, line: str) fails { Mistake } {
                 w.write_line("}")
             }
             .Wrap { call, out, slots, line, .. } => {
+                let last = w.fields.len()
+                if last > 0 && w.fields[last - 1].depth == w.open.len() {
+                    let field = w.fields[last - 1].clone()
+                    w.fields.truncate(last - 1)
+                    if !field.given {
+                        w.line = line
+                        fail mistake("@field ${field.name} needs an input, select or textarea without a name: it gets this one")
+                    }
+                }
                 let _ = w.outs.pop() ?? 0
                 w.write_line("}")
                 let head: view str = call[0..call.len() - 1]
@@ -859,7 +893,7 @@ pub const MADE: str = "// Made by `venra views` from "
 
 /// Turns the template `source` into Blood. `file` is named in messages and comments.
 pub fn compile_views(file: str, namespace_name: str, source: str) -> str fails { Mistake } {
-    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [], tags: [], module: std.text.strip_prefix(namespace_name, "app.") ?? namespace_name.clone() }
+    let w = Writer { file: file.clone(), code: "", literal: "", outs: [], count: 0, open: [], tags: [], module: std.text.strip_prefix(namespace_name, "app.") ?? namespace_name.clone(), frame: "${namespace_name.split(".")[0]}.layout.field" }
     try { compile_into(mut w, std.text.replace(source, "\r\n", "\n"))? } catch {
         Mistake { what } => fail mistake("$file:${w.line}: $what"),
     }

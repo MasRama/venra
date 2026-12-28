@@ -47,6 +47,7 @@ test('directives and the Blood in them', () => {
   expect('@state open = false', [['@state', 'storage.type'], ['open', 'variable.other'], ['false', 'constant.language']]);
   expect('<b on:click="{{ open = !open }}">', [['on:click', 'entity.other.attribute-name'], ['open', 'meta.embedded']]);
   expect('@wrap app.layout.shell("Notes", me)', [['@wrap', 'keyword.control'], ['Notes', 'string.quoted.double.blood']]);
+  expect('@field due_date "Due"', [['@field', 'keyword.control'], ['due_date', 'variable.parameter.field'], ['Due', 'string.quoted.double.blood']]);
   expect('@slot actions', [['actions', 'variable.parameter.slot']]);
   for (const word of ['@else', '@empty', '@end']) expect(word, [[word, 'keyword.control']]);
 });

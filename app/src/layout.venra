@@ -100,6 +100,15 @@
 @end
 @end
 
+{{-- What `@field` puts around an input. --}}
+@pub view field(name: str, label: str, body: view.Html)
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+{{ body }}
+  <p class="error" data-error="{{ name }}" role="alert"></p>
+</div>
+@end
+
 {{-- A step of signing in. --}}
 @pub view auth(title: str, heading: str, highlight: str, lede: str, body: view.Html)
 @wrap document(title)

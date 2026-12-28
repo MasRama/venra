@@ -17,6 +17,7 @@ test "a page whose names fit has no mistakes" {
         "<form id=\"f\" action=\"/api/notes\" method=\"post\"><p data-error=\"late\"></p></form><select form=\"f\" name=\"late\"></select>",
         "<ul id=\"list\" data-live=\"notes.changed\"></ul><a href=\"?page=2\" data-into=\"list\">2</a>",
         "<!-- <form action=\"/api/no\" method=\"post\"> --><script>'<p data-live=\"no\">'</script><form action=\"https://other.example/\" method=\"post\"></form>",
+        "<div id=\"a\"></div><div id=\"a\"></div><label for=\"b\"></label><template><label for=\"b\"></label><input id=\"b\"></template><input id=\"b\">",
         "<!doctype html><br/>1 < 2 <", "<", "<a", "<a href=\"", "<a href=", "<!--", "<script>", "",
     ] {
         let wrong = page_mistakes(html, app)
@@ -34,6 +35,7 @@ test "names that lead nowhere are mistakes" {
         ("<section data-live=\"notes.changed note.changed\"></section>", "data-live=\"note.changed\": no feature declares this topic. There are: notes.changed"),
         ("<ul id=\"list\"></ul><a data-into=\"lst\"></a>", "data-into=\"lst\": nothing on this page has this id"),
         ("<form action=\"/api/notes\" method=\"post\" data-reveal=\"codes\"></form>", "data-reveal=\"codes\": nothing"),
+        ("<label for=\"a\"></label><input id=\"a\"><input id=\"a\">", "for=\"a\": this id stands on the page more than once"),
         ("<main data-editing=\"/api/notes/7/editing\"></main>", "no feature declares the route PUT /api/notes/7/editing"),
         ("<form action=\"/api/notes\" method=\"post\"><input data-match=\"pasword\"><input name=\"password\"></form>", "data-match=\"pasword\": its form"),
     ]

@@ -49,6 +49,7 @@ A directive stands alone on its line.
 | `@let total = items.len` | Names a value |
 | `@wrap app.layout.shell("Title")` | Calls a view with the HTML up to `@end` as its last argument |
 | `@state`, `@computed`, `@fn` | Directly above an element: something the browser keeps for it. See [States](#states) |
+| `@field title "Title"` | Puts a label and a place for errors around an input. See [Fields](#fields) |
 | `@slot actions` | Inside `@wrap`: fills the slot `actions` of that view |
 | `@end` | Closes any of these. A `@case` ends at the next one |
 
@@ -250,6 +251,34 @@ In a part that `data-reveal` names, `data-value="secret"` shows `secret` from th
 
 A checkbox without a `value` sends `true` or `false`. A form with `enctype="multipart/form-data"` sends files. The other fields go with them, and `c.input()` reads them as usual.
 
+### Fields
+
+`@field` writes what every input needs, so its name stands there once:
+
+```html
+<form action="/api/notes" method="post" data-then="/notes">
+  @field title "Title"
+  <input value="{{ note.title }}" required>
+  <p class="hint">Shown in the list.</p>
+  @end
+  <button>Add</button>
+</form>
+```
+
+Each `input`, `select` and `textarea` in it without a `name` gets `name="title"`, and `id="title"` unless it has an id. The label is any Blood expression. How a field looks is up to the application: `@field` calls the view `field` in `src/layout.venra`, which new applications have.
+
+```html
+@pub view field(name: str, label: str, body: view.Html)
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+{{ body }}
+  <p data-error="{{ name }}" role="alert"></p>
+</div>
+@end
+```
+
+A view with more parameters gets them after the label: `@field title "Title", wide`. An application from before `@field` gets the view with its next `venra make feature`, or when you add it. Write a checkbox, a list such as `tags[]`, or a second field with the same name on one page by hand.
+
 ### Misspelled names
 
 The compiler cannot see that `data-error="titel"` belongs to no field, because a page is put together from several views and features. So the application reads each page before it sends it, during development and in tests. A name that leads nowhere is answered with an error that lists the names there are:
@@ -260,7 +289,7 @@ data-live="note.changed": no feature declares this topic. There are: notes.chang
 action="/api/nots": no feature declares the route POST /api/nots
 ```
 
-It checks `data-error` and `data-match` against the fields of their form, `data-into` and `data-reveal` against the ids of the page, `data-live` against the topics, and `action` and `data-editing` against the routes with their method. A `GET` form is left alone. In production nothing is checked and no page is refused.
+It also tells when two elements have the id that a label names. It checks `data-error` and `data-match` against the fields of their form, `data-into` and `data-reveal` against the ids of the page, `data-live` against the topics, and `action` and `data-editing` against the routes with their method. A `GET` form is left alone. In production nothing is checked and no page is refused.
 
 A test that opens a page finds these mistakes, so open every page in one. The features whose routes and topics the page names have to be in its `provide`.
 

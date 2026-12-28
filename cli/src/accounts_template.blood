@@ -368,13 +368,16 @@ priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Ent
 @wrap app.layout.shell("Add a user", me)
 <h1>Add a user</h1>
 <form action="/api/users" method="post" data-then="/users">
-  <label>Name <input name="name" maxlength="100" autocomplete="off" required autofocus></label>
-  <p data-error="name" role="alert"></p>
-  <label>Email <input name="email" type="email" autocomplete="off" required></label>
-  <p data-error="email" role="alert"></p>
-  <label>Temporary password <input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+  @field name "Name"
+  <input maxlength="100" autocomplete="off" required autofocus>
+  @end
+  @field email "Email"
+  <input type="email" autocomplete="off" required>
+  @end
+  @field password "Temporary password"
+  <input type="password" minlength="8" autocomplete="new-password" required>
   <p class="hint">They choose their own when they first sign in.</p>
-  <p data-error="password" role="alert"></p>
+  @end
   @if me.admin
   {{ role_ticks(choices, []) }}
   @end
@@ -395,10 +398,12 @@ priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Ent
   <input type="hidden" name="revision" value="{{ account.revision }}" data-number>
   <p data-notice role="status"></p>
   <fieldset disabled?="{{ !may.change }}">
-    <label>Name <input name="name" value="{{ account.name }}" maxlength="100" autocomplete="off" required></label>
-    <p data-error="name" role="alert"></p>
-    <label>Email <input name="email" type="email" value="{{ account.email }}" autocomplete="off" required></label>
-    <p data-error="email" role="alert"></p>
+    @field name "Name"
+    <input value="{{ account.name }}" maxlength="100" autocomplete="off" required>
+    @end
+    @field email "Email"
+    <input type="email" value="{{ account.email }}" autocomplete="off" required>
+    @end
   </fieldset>
   {{-- Disabled fields are not sent, so the roles of an account stay as they are unless an administrator saves it. --}}
   <fieldset disabled?="{{ !me.admin }}">
@@ -415,9 +420,10 @@ priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Ent
 @if may.reset
 <h2>New password</h2>
 <form action="/api/users/{{ account.id }}/password" method="post">
-  <label>Temporary password <input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+  @field password "Temporary password"
+  <input type="password" minlength="8" autocomplete="new-password" required>
   <p class="hint">Signs {{ account.name }} out everywhere. They choose their own when they sign in again.</p>
-  <p data-error="password" role="alert"></p>
+  @end
   <p data-error role="alert"></p>
   <p data-notice role="status"></p>
   <div class="actions"><button class="quiet">Set password</button></div>
@@ -514,13 +520,16 @@ priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Ent
 @end
 
 @view role_fields(name: str, slug: str, description: str, granted: Vec<str>, permissions: [venra.PermissionRow], may_grant: bool)
-<label>Name <input name="name" value="{{ name }}" minlength="2" maxlength="100" autocomplete="off" required></label>
-<p data-error="name" role="alert"></p>
-<label>Short name <input name="slug" value="{{ slug }}" minlength="2" maxlength="100" autocomplete="off" spellcheck="false" required></label>
+@field name "Name"
+<input value="{{ name }}" minlength="2" maxlength="100" autocomplete="off" required>
+@end
+@field slug "Short name"
+<input value="{{ slug }}" minlength="2" maxlength="100" autocomplete="off" spellcheck="false" required>
 <p class="hint">Lowercase letters, numbers and hyphens, such as shop-clerk.</p>
-<p data-error="slug" role="alert"></p>
-<label>Description <textarea name="description" rows="2" maxlength="500">{{ description }}</textarea></label>
-<p data-error="description" role="alert"></p>
+@end
+@field description "Description"
+<textarea rows="2" maxlength="500">{{ description }}</textarea>
+@end
 {{-- Only administrators decide what a role allows. --}}
 <fieldset class="ticks" disabled?="{{ !may_grant }}">
   <legend>Allows</legend>
@@ -537,10 +546,12 @@ priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Ent
 <p>You are {{ me.name }} and sign in as {{ me.email }}.</p>
 <h2>Change your password</h2>
 <form action="/api/auth/change-password" method="post">
-  <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
-  <p data-error="current_password" role="alert"></p>
-  <label>New password <input name="new_password" type="password" minlength="8" autocomplete="new-password" required></label>
-  <p data-error="new_password" role="alert"></p>
+  @field current_password "Current password"
+  <input type="password" autocomplete="current-password" required>
+  @end
+  @field new_password "New password"
+  <input type="password" minlength="8" autocomplete="new-password" required>
+  @end
   <p data-error role="alert"></p>
   <p data-notice role="status"></p>
   <div class="actions"><button>Save password</button></div>

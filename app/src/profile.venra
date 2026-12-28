@@ -25,16 +25,12 @@
     </div>
     <form class="card" id="details" action="/api/users/me" method="post" data-method="patch" data-live="users.changed">
       <input type="hidden" name="revision" value="{{ account.revision }}" data-number>
-      <div class="field">
-        <label for="name">Full name</label>
-        <input id="name" name="name" class="input" value="{{ account.name }}" autocomplete="name" required>
-        <p class="error" data-error="name" role="alert"></p>
-      </div>
-      <div class="field">
-        <label for="email">Email address</label>
-        <input id="email" name="email" type="email" class="input" value="{{ account.email }}" autocomplete="email" required>
-        <p class="error" data-error="email" role="alert"></p>
-      </div>
+      @field name "Full name"
+      <input class="input" value="{{ account.name }}" autocomplete="name" required>
+      @end
+      @field email "Email address"
+      <input type="email" class="input" value="{{ account.email }}" autocomplete="email" required>
+      @end
       <div class="actions">
         <p class="error" data-error role="alert"></p>
         <p class="said" data-notice role="status"></p>
@@ -48,22 +44,16 @@
       <p>Confirm your current password before choosing a new one. Your session stays active after the change.</p>
     </div>
     <form class="card" action="/api/auth/change-password" method="post">
-      <div class="field">
-        <label for="current_password">Current password</label>
-        <input id="current_password" name="current_password" type="password" class="input" autocomplete="current-password" required>
-        <p class="error" data-error="current_password" role="alert"></p>
-      </div>
+      @field current_password "Current password"
+      <input type="password" class="input" autocomplete="current-password" required>
+      @end
       <div class="pair">
-        <div class="field">
-          <label for="new_password">New password</label>
-          <input id="new_password" name="new_password" type="password" class="input" autocomplete="new-password" required>
-          <p class="error" data-error="new_password" role="alert"></p>
-        </div>
-        <div class="field">
-          <label for="password_again">Confirm new password</label>
-          <input id="password_again" name="password_again" type="password" class="input" autocomplete="new-password" data-match="new_password" required>
-          <p class="error" data-error="password_again" role="alert"></p>
-        </div>
+        @field new_password "New password"
+        <input type="password" class="input" autocomplete="new-password" required>
+        @end
+        @field password_again "Confirm new password"
+        <input type="password" class="input" autocomplete="new-password" data-match="new_password" required>
+        @end
       </div>
       <div class="actions">
         <p class="error" data-error role="alert"></p>

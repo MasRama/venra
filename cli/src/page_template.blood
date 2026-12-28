@@ -61,8 +61,12 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 @wrap app.layout.bare("Sign in")
 <h1>{{title}}</h1>
 <form action="/api/auth/login" method="post" data-then="{{ next }}" data-then-two-factor-required="/sign-in?step=code&amp;next={{ next }}">
-  <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
-  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  @field email "Email"
+  <input type="email" autocomplete="username" required autofocus>
+  @end
+  @field password "Password"
+  <input type="password" autocomplete="current-password" required>
+  @end
   <label class="tick"><input name="remember" type="checkbox"> Remember me for 30 days</label>
   <button>Sign in</button>
   <p data-notice role="status"></p>
@@ -80,7 +84,9 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 <p>Enter the email you sign in with. You get a link that works for an hour.</p>
 <p data-notice role="status"></p>
 <form action="/api/auth/forgot-password" method="post" data-then="/sign-in">
-  <label>Email <input name="email" type="email" autocomplete="username" required autofocus></label>
+  @field email "Email"
+  <input type="email" autocomplete="username" required autofocus>
+  @end
   <button>Send link</button>
   <p data-error role="alert"></p>
 </form>
@@ -95,7 +101,9 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 <p data-notice role="status"></p>
 <form action="/api/auth/reset-password" method="post" data-then="/sign-in">
   <input type="hidden" name="token" value="{{ token }}">
-  <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required autofocus></label>
+  @field new_password "New password"
+  <input type="password" autocomplete="new-password" minlength="8" required autofocus>
+  @end
   <button>Save password</button>
   <p data-error role="alert"></p>
 </form>
@@ -107,7 +115,9 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 @wrap app.layout.bare("Enter your code")
 <h1>Enter your code</h1>
 <form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
-  <label>Code from your authenticator app <input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus></label>
+  @field code "Code from your authenticator app"
+  <input inputmode="numeric" autocomplete="one-time-code" required autofocus>
+  @end
   <button>Continue</button>
   <p data-error role="alert"></p>
 </form>
@@ -119,7 +129,9 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 @wrap app.layout.bare("Enter a recovery code")
 <h1>Enter a recovery code</h1>
 <form action="/api/auth/two-factor/challenge" method="post" data-then="{{ next }}">
-  <label>Recovery code <input name="recovery_code" autocomplete="off" required autofocus></label>
+  @field recovery_code "Recovery code"
+  <input autocomplete="off" required autofocus>
+  @end
   <button>Continue</button>
   <p data-error role="alert"></p>
 </form>
@@ -132,8 +144,12 @@ priv const APP_PAGE_VIEWS: str = r##"@view home(me: venra.Viewer)
 <h1>Choose a password</h1>
 <p>Your password is temporary. Choose your own before you continue.</p>
 <form action="/api/auth/change-password" method="post" data-then="{{ next }}">
-  <label>Temporary password <input name="current_password" type="password" autocomplete="current-password" required autofocus></label>
-  <label>New password <input name="new_password" type="password" autocomplete="new-password" minlength="8" required></label>
+  @field current_password "Temporary password"
+  <input type="password" autocomplete="current-password" required autofocus>
+  @end
+  @field new_password "New password"
+  <input type="password" autocomplete="new-password" minlength="8" required>
+  @end
   <button>Save password</button>
   <p data-error role="alert"></p>
 </form>
@@ -190,6 +206,18 @@ priv const APP_LAYOUT: str = r##"@pub view shell(title: str, me: venra.Viewer, b
 @end
 "##
 
+/// What `@field` puts around an input. An application from before this view gets it with its next feature.
+priv const APP_FIELD: str = r##"
+{{-- What `@field` puts around an input. --}}
+@pub view field(name: str, label: str, body: view.Html)
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+{{ body }}
+  <p data-error="{{ name }}" role="alert"></p>
+</div>
+@end
+"##
+
 priv const APP_PAGES_TESTS: str = r##"namespace app.pages
 
 test "pages ask visitors to sign in, and greet those who did" {
@@ -240,6 +268,7 @@ h1 { margin: 0 0 1.5rem; font-size: 1.75rem; line-height: 1.2; }
 h2 { margin: 2rem 0 .5rem; font-size: 1rem; }
 a { color: var(--accent); }
 label { display: grid; gap: .375rem; font-weight: 500; }
+.field { display: grid; gap: .375rem; }
 .tick { display: flex; align-items: center; gap: .5rem; font-weight: 400; }
 input, select, textarea, button, .button { min-height: 2.75rem; border-radius: 6px; font: inherit; }
 input, select, textarea { width: 100%; padding: 0 .75rem; border: 1px solid var(--line); background: var(--ground); color: inherit; }
@@ -266,9 +295,10 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 [data-notice] { margin: 0; color: var(--accent); }
 :is([data-error], [data-notice]):empty { display: none; }
 .hint { margin: -.75rem 0 0; color: var(--muted); font-size: .875rem; }
+.field :is(.hint, [data-error]) { margin: 0; }
 .ticks { gap: .75rem; }
 legend { margin-bottom: .75rem; padding: 0; font-weight: 500; }
-fieldset [data-error] { margin-top: -.75rem; }
+fieldset > [data-error] { margin-top: -.75rem; }
 .scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { padding: .75rem 1.5rem .75rem 0; border-bottom: 1px solid var(--line); text-align: start; white-space: nowrap; }
