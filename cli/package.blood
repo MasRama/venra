@@ -1,6 +1,6 @@
 Package {
     name: "cli"
-    version: "0.2.0" // x-release-please-version
+    version: "0.3.0" // x-release-please-version
     src: "src"
     entry: "cli.main"
     caps: [.Clock, .Env, .Fs, .Process, .Stdio]

@@ -1,7 +1,7 @@
 namespace cli
 
 /// The framework release this command was built with; new applications start from it.
-pub const VERSION: str = "0.2.0" // x-release-please-version
+pub const VERSION: str = "0.3.0" // x-release-please-version
 priv const HOME: str = "https://github.com/MasRama/venra"
 
 /// What `venra new` was asked for.
