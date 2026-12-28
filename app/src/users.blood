@@ -236,6 +236,9 @@ priv fn delete_users(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sq
     form.check()?
     if ids.contains(me.id) { fail venra.refusal(400, "SELF_DELETE", "Cannot delete your own account") }
     let admins = venra.administrators()?
+    if admins.any({ a => ids.contains(a.id) }) && !venra.is_admin(me.id)? {
+        fail venra.refusal(403, "PROTECTED_ADMIN", "Only administrators may delete an administrator account")
+    }
     if admins.len() > 0 && admins.all({ a => ids.contains(a.id) }) { fail venra.refusal(400, "LAST_ADMIN", "Cannot delete the last admin") }
     let targets: Vec<venra.Account> = []
     for id in ids { if venra.account_by_id(id)? is .Some(a) { targets.push(a) } }

@@ -1,0 +1,28 @@
+namespace app.users
+
+test "only administrators delete an administrator" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Open),
+        Users,
+    } {
+        venra.try_out()?
+        let first = venra.administrator()?
+        let clerk = venra.account_with("Clerk", ["users.view", "users.delete"])?
+        let second = venra.administrator()?
+        let plain = venra.account_with("Plain", [])?
+
+        // One administrator among others stops the whole request.
+        let refused = clerk.send(.Delete, "/api/users", "{\"ids\":[\"${plain.id}\",\"${second.id}\"]}")?
+        assert refused.status == 403 && refused.body_text()?.contains("PROTECTED_ADMIN")
+        assert venra.account_by_id(plain.id)? is .Some(_) && venra.account_by_id(second.id)? is .Some(_)
+
+        assert clerk.send(.Delete, "/api/users", "{\"ids\":[\"${plain.id}\"]}")?.status == 200
+        assert first.send(.Delete, "/api/users", "{\"ids\":[\"${second.id}\"]}")?.status == 200
+        assert venra.account_by_id(second.id)? is .None
+    }
+}
