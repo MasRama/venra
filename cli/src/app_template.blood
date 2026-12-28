@@ -135,7 +135,7 @@ blood test
 venra doctor
 ```
 
-`make feature` writes a table, permissions, pages to find, add, change and delete items, an API and a test. A field such as `category:categories` lets people choose an item of a feature you made before, `seller:users` an account. `venra make feature` alone lists the kinds of fields.
+`make feature` writes a table, permissions, pages to find, add, change and delete items, an API and a test. A field such as `category:categories` lets people choose an item of a feature you made before, `seller:users` an account, and `photo:image` takes a picture. `venra make feature` alone lists the kinds of fields.
 
 - `src/main.blood` stacks the features. `venra.Auth(.Closed)` allows no registration; `.Open` does.
 - `src/<feature>.blood` holds one feature. Each route names who may call it.
@@ -217,6 +217,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 - A table that points at another one says `REFERENCES "<table>" (id)`. Deleting an item that others still point at is then turned down with 409 by itself.
 - Values in SQL go in as `sql".. WHERE id = $id"`, which binds them. Never build SQL from text.
 - After a change that others can see: `venra.publish("<feature>.changed")?`, and `data-live="<feature>.changed"` with an `id` on the part of the page that shows it.
+- Pictures: `photo:image` in `venra make feature` writes all of it. By hand, `venra.keep_picture(c, "photo", "<feature>")?` stores the one that was sent and returns its name, `venra.show_picture` answers with it and `venra.drop_picture` deletes it. In a test, send `venra.test_picture()?` with `send_file`.
 - Work that may be slow or fail, such as calling another service, goes in a job: `app.job("<name>")`, `venra.enqueue("<feature>/<name>", data)?` and `fn work` in the feature's layer. In it, `venra.call_service(venra.ServiceCall { method: .Post, url, headers, body })?` asks the other service; add `http.Call` to the layer's `needs`. [A whole feature with its test](https://github.com/MasRama/venra/blob/main/docs/services.md). Mail goes with `venra.send_mail(venra.Mail { .. })?`.
 - Behaviour in the browser goes in the view with `@state`, not in a script. The security policy blocks inline scripts.
 - A test prepares the application with `venra.try_out()?` and sends requests as `venra.visitor()` or `venra.account_with("Name", ["<permission>"])?`.

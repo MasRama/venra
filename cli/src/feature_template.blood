@@ -28,9 +28,9 @@ priv fn declare(mut app: venra.App) {
     app.activity("{{name}}.deleted", "{{title}}: deleted", .Delete)
     app.topic(CHANGED, .Some(view.clone()))
 {{page_route}}    app.get("/api/{{name}}", "list", view.clone())
-    app.post("/api/{{name}}", "create", manage.clone())
-    app.get("/api/{{name}}/{id}", "read", view)
-    app.put("/api/{{name}}/{id}", "update", manage.clone())
+    app.post("/api/{{name}}", "create", manage.clone(){{image_options}})
+    app.get("/api/{{name}}/{id}", "read", view.clone())
+{{image_route}}    app.put("/api/{{name}}/{id}", "update", manage.clone(){{image_options}})
     app.delete("/api/{{name}}/{id}", "delete", manage)
 }
 
@@ -94,8 +94,7 @@ priv fn changed(mut c: venra.Ctx, action: str, item: Item) needs { venra.Runtime
 
 priv fn create(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
     let item = filled_in(c, venra.new_id()?, 1, venra.Runtime.now())?
-    let _ = sql"INSERT INTO \"{{snake}}\" (id, {{names}}revision, created_at) VALUES (${item.id}, {{values}}${item.revision}, ${item.created_at})".exec()?
-    changed(mut c, "{{name}}.created", item)?
+{{create_row}}    changed(mut c, "{{name}}.created", item)?
     venra.done_with(201, "Created", item_json(item))
 }
 
@@ -105,17 +104,14 @@ priv fn update(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db }
     let seen = form.positive("revision")
     form.check()?
     let item = filled_in(c, before.id.clone(), seen + 1, before.created_at)?
-    // Nothing is changed when someone else saved after this form was opened.
-    let saved = sql"UPDATE \"{{snake}}\" SET {{sets}}revision = ${item.revision} WHERE id = ${item.id} AND revision = $seen".exec()?
-    if saved == 0 { fail venra.stale("Someone else changed this since you opened it", item_json(existing(before.id)?)) }
-    changed(mut c, "{{name}}.updated", item)?
+{{update_row}}{{image_saved}}    changed(mut c, "{{name}}.updated", item)?
     venra.done("Saved", item_json(item))
 }
 
 priv fn delete(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
     let item = existing(c.param(0))?
     let _ = sql"DELETE FROM \"{{snake}}\" WHERE id = ${item.id}".exec()?
-    changed(mut c, "{{name}}.deleted", item)?
+{{image_delete}}    changed(mut c, "{{name}}.deleted", item)?
     venra.done_plain("Deleted")
 }
 
@@ -131,12 +127,21 @@ pub layer {{pascal}}: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db
             "create" => create(mut c)?,
             "read" => venra.done("OK", item_json(existing(c.param(0))?)),
             "update" => update(mut c)?,
-            _ => delete(mut c)?,
+{{image_match}}            _ => delete(mut c)?,
         }
     }
     ..
 }
 "##
+
+/// Stores a new item, and a changed one. With pictures these go in a block of their own.
+priv const CREATE_ROW: str = r#"    let _ = sql"INSERT INTO \"{{snake}}\" (id, {{names}}revision, created_at) VALUES (${item.id}, {{values}}${item.revision}, ${item.created_at})".exec()?
+"#
+
+priv const UPDATE_ROW: str = r#"    // Nothing is changed when someone else saved after this form was opened.
+    let saved = sql"UPDATE \"{{snake}}\" SET {{sets}}revision = ${item.revision} WHERE id = ${item.id} AND revision = $seen".exec()?
+    if saved == 0 { fail venra.stale("Someone else changed this since you opened it", item_json(existing(before.id)?)) }
+"#
 
 priv const FEATURE_TESTS: str = r##"namespace app.{{snake}}
 
@@ -159,8 +164,7 @@ test "{{name}} can be created, found, changed and deleted by those who may" {
         assert venra.visitor().get("/api/{{name}}")?.status == 401
         assert reader.send(.Post, "/api/{{name}}", first)?.status == 403
         assert editor.send(.Post, "/api/{{name}}", "{}")?.status == 422
-        assert editor.send(.Post, "/api/{{name}}", first)?.status == 201
-        assert reader.get("/api/{{name}}?search=fir")?.body_text()?.contains("\"total\":1")
+{{test_create}}        assert reader.get("/api/{{name}}?search=fir")?.body_text()?.contains("\"total\":1")
         assert reader.get("/api/{{name}}?search=other")?.body_text()?.contains("\"total\":0")
 
         let id = sql"SELECT id FROM \"{{snake}}\"".scalar<str>()?
@@ -170,10 +174,10 @@ test "{{name}} can be created, found, changed and deleted by those who may" {
         assert editor.send(.Put, "/api/{{name}}/$id", second)?.status == 409
         assert reader.get("/api/{{name}}/$id")?.body_text()?.contains("Second")
 
-        assert reader.send(.Delete, "/api/{{name}}/$id")?.status == 403
+{{test_shown}}        assert reader.send(.Delete, "/api/{{name}}/$id")?.status == 403
         assert editor.send(.Delete, "/api/{{name}}/$id")?.status == 200
         assert reader.get("/api/{{name}}/$id")?.status == 404
-    }
+{{test_gone}}    }
 }
 "##
 
@@ -261,7 +265,7 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
 @let action = if new { "/api/{{name}}" } else { "/api/{{name}}/${item.id}" }
 @wrap app.layout.shell(title, me)
 <h1>{{ title }}</h1>
-<form id="item" action="{{ action }}" method="post" data-method="{{ if new { "post" } else { "put" } }}" data-then="/{{name}}" data-live?="{{ view.when(!new, "{{name}}.changed{{topics}}") }}">
+<form id="item" action="{{ action }}" method="post" {{image_form}}data-method="{{ if new { "post" } else { "put" } }}" data-then="/{{name}}" data-live?="{{ view.when(!new, "{{name}}.changed{{topics}}") }}">
   <input type="hidden" name="revision" value="{{ item.revision }}" data-number>
   <p data-notice role="status"></p>
   <fieldset disabled?="{{ !me.may("{{name}}.manage") }}">

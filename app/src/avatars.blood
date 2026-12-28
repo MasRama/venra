@@ -3,8 +3,6 @@ namespace app.users
 priv const MAX_AVATAR: u64 = 5_242_880
 priv const AVATAR_PATH: str = "/api/assets/avatar/"
 priv const AVATAR_SIDE: u32 = 1200
-/// Larger pictures are refused before they are unpacked.
-priv const MAX_PIXELS: u64 = 50_000_000
 
 @derive(sql.Row)
 priv struct Asset {
@@ -81,31 +79,6 @@ priv fn matches_kind(b: [u8], kind: str) -> bool {
     }
 }
 
-priv struct Picture { bytes: Vec<u8>, kind: str, ending: str }
-
-priv fn has_transparency(picture: image.Image) -> bool {
-    let at: u64 = 3
-    while at < picture.pixels.len() {
-        if picture.pixels[at] != 255 { return true }
-        at = at + 4
-    }
-    false
-}
-
-/// Fits the picture inside 1200 by 1200 and encodes it again, which also drops any hidden data.
-/// Photos become JPEG; pictures with transparency become WebP.
-priv fn prepared(bytes: [u8]) -> Picture fails { image.Error } {
-    let source = image.decode(bytes, image.Caps { max_pixels: MAX_PIXELS })?
-    let longest = if source.w > source.h { source.w } else { source.h }
-    let fitted = if longest > AVATAR_SIDE {
-        let w = (source.w.to_u64() * AVATAR_SIDE.to_u64() + longest.to_u64() / 2) / longest.to_u64()
-        let h = (source.h.to_u64() * AVATAR_SIDE.to_u64() + longest.to_u64() / 2) / longest.to_u64()
-        image.resize(source, if w < 1 { 1 } else { w.to_u32() }, if h < 1 { 1 } else { h.to_u32() })?
-    } else { move source }
-    if has_transparency(fitted) { return Picture { bytes: image.webp_encode(fitted)?, kind: "image/webp", ending: "webp" } }
-    Picture { bytes: image.jpeg_encode_420(fitted, 80)?, kind: "image/jpeg", ending: "jpg" }
-}
-
 priv fn upload_avatar(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
     let me = c.me()?
     let .Some(file) = c.upload("file") else { fail venra.refusal(400, "FILE_REQUIRED", "Avatar file is required") }
@@ -113,7 +86,7 @@ priv fn upload_avatar(c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.D
     let kinds: Vec<str> = ["image/jpeg", "image/png", "image/gif", "image/webp"]
     if !kinds.contains(file.kind) { fail venra.refusal(400, "INVALID_FILE_TYPE", "Invalid file type") }
     if !matches_kind(file.bytes, file.kind) { fail venra.refusal(400, "INVALID_FILE_TYPE", "Invalid file") }
-    let picture = try { prepared(file.bytes)? } catch { _ => fail venra.refusal(400, "UPLOAD_FAILED", "Image processing failed") }
+    let .Some(picture) = venra.fit_picture(file.bytes, AVATAR_SIDE) else { fail venra.refusal(400, "UPLOAD_FAILED", "Image processing failed") }
 
     let name = "${venra.new_id()?}.${picture.ending}"
     let key = "avatars/$name"

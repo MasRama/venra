@@ -64,7 +64,8 @@ test "fields" {
     assert refusal_of(["name", "order:number"]).contains("Blood or SQL")
     assert refusal_of(["name", "Price"]).contains("Invalid field name")
     assert refusal_of(["name", "done:yes-no:optional"]).contains("cannot be optional")
-    for bad in ["price:number", "name:optional", "body:long"] { assert refusal_of([bad.clone()]).contains("The first field") }
+    assert refusal_of(["name", "photo:image:optional"]).contains("can always be left out")
+    for bad in ["price:number", "photo:image", "name:optional", "body:long"] { assert refusal_of([bad.clone()]).contains("The first field") }
 }
 
 test "fields point at items of the features that are there" {
