@@ -232,7 +232,7 @@ priv fn turned_down(r: Incoming, no: Refusal) -> Outgoing needs { Feature, Runti
     out
 }
 
-/// Logs what went wrong and answers a plain 500. Only development shows the reason.
+/// Logs what went wrong and answers a plain 500. Production does not show the reason.
 priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Feature, Runtime } {
     let j = Json.object()
     j.text("requestId", pass.request_id)
@@ -241,7 +241,7 @@ priv fn broken(r: Incoming, pass: Pass, what: str) -> Outgoing needs { Feature, 
     if r.route is .Some(route) { j.text("feature", route.feature) }
     j.text("error", what)
     Runtime.log(50, "Unhandled application error", (move j).done())
-    let message = if Runtime.config().mode == .Development { what.clone() } else { "Internal Server Error" }
+    let message = if !Runtime.config().production() { what.clone() } else { "Internal Server Error" }
     turned_down(r, refusal(500, "INTERNAL_ERROR", message))
 }
 
@@ -302,6 +302,10 @@ priv fn call_feature(r: Incoming, pass: Pass, route: Route) -> Outgoing needs { 
         guard(route, r, pass.actor)?
         let answer = Feature.handle(mut c)?
         if answer.payload is .Stream && !route.stream { fail trouble("${route.path} answers with a stream: declare it with RouteOptions { stream: true }") }
+        if answer.payload is .Page { html } && !Runtime.config().production() {
+            let wrong = page_mistakes(html.text(), Runtime.app())
+            if wrong.len() > 0 { fail trouble("Mistakes in the views of this page.\n${std.text.join(wrong, "\n")}") }
+        }
         outgoing(answer, c)
     } catch {
         Refusal { status, code, message, errors, current, retry_after } => {
