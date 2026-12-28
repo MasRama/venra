@@ -1,0 +1,560 @@
+namespace cli
+
+priv const ACCOUNTS: str = r##"namespace app.accounts
+
+priv const CHANGED: str = "users.changed"
+
+priv fn declare(mut app: venra.App) {
+    let view: venra.Access = .Permission { slug: "users.view" }
+    let manage: venra.Access = .Permission { slug: "users.manage" }
+    app.begin("accounts")
+    app.permission("users", "view", "View Users")
+    app.permission("users", "manage", "Manage Users", .Some("Add, change and delete accounts"))
+    app.permission("users", "reset-password", "Reset User Passwords", .Some("Give another account a new password and sign it out"))
+    app.activity("users.created", "Users: created", .Create)
+    app.activity("users.updated", "Users: updated", .Update)
+    app.activity("users.password-reset", "Users: password reset", .Update)
+    app.activity("users.deleted", "Users: deleted", .Delete)
+    app.topic(CHANGED, .Some(view.clone()))
+    app.get("/account", "account", .SignedIn)
+    app.get("/users", "users", view.clone())
+    app.get("/users/new", "new-user", manage.clone())
+    app.get("/users/{id}", "user", view)
+    app.post("/api/users", "create", manage.clone(), venra.RouteOptions { heavy: true })
+    app.put("/api/users/{id}", "update", manage.clone())
+    app.post("/api/users/{id}/password", "reset-password", .Permission { slug: "users.reset-password" }, venra.RouteOptions { heavy: true })
+    app.delete("/api/users/{id}", "delete", manage)
+    // venra.Auth holds the roles themselves and answers /api/roles.
+    app.get("/roles", "roles", .Permission { slug: "roles.view" })
+    app.get("/roles/new", "new-role", .Permission { slug: "roles.create" })
+    app.get("/roles/{id}", "role", .Permission { slug: "roles.view" })
+}
+
+priv fn existing(id: str) -> venra.Account needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    venra.account_by_id(id)? ?? { fail venra.missing("User not found") }
+}
+
+/// Whether `me` may change the account `id`. Without this rule, someone who manages users could give
+/// an administrator a new password and sign in as them.
+priv fn within_reach(me: venra.Actor, id: str) -> bool needs { sql.Db } fails { sql.Error } {
+    if me.admin { return true }
+    !venra.is_admin(id)? && venra.permissions_of(id)?.all({ slug => me.may(slug) })
+}
+
+priv fn changeable(me: venra.Actor, id: str) -> venra.Account needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let account = existing(id)?
+    if !within_reach(me, id)? { fail venra.refusal(403, "OUT_OF_REACH", "This account may do more than yours, so you cannot change it") }
+    account
+}
+
+/// The ids of the ticked roles, or nothing when the form had none to tick. Only administrators give out roles.
+priv fn chosen_roles(me: venra.Actor, slugs: Option<Vec<str>>) -> Option<Vec<str>> needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let .Some(wanted) = slugs else { return .None }
+    if !me.admin { fail venra.forbidden() }
+    let ids = [role.id.clone() for role in venra.all_roles()? if wanted.contains(role.slug)]
+    if ids.len() != wanted.len() { fail venra.invalid("roles", ["One of these roles no longer exists"]) }
+    .Some(ids)
+}
+
+/// Tells the activity log and the browsers that are watching.
+priv fn changed(mut c: venra.Ctx, action: str, account: venra.Account) needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    c.report(venra.Activity {
+        action: action.clone(),
+        resource: "users",
+        actor: .Some(c.me()?.id),
+        target: .Some(account.id.clone()),
+        label: .Some(account.name.clone()),
+    })
+    venra.publish(CHANGED)?
+}
+
+priv fn create(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let form = c.input()
+    let name = form.text("name", venra.name_rule())
+    let email = form.text("email", venra.email_rule())
+    let password = form.text("password", venra.new_password_rule())
+    let slugs = form.maybe_texts("roles", venra.ListRule {})
+    form.check()?
+    let roles = chosen_roles(c.me()?, slugs)?
+    // The password is temporary: whoever signs in with it chooses another one first.
+    let .Some(account) = venra.create_account(name, email, venra.hash_password(password)?, roles, true)? else { fail venra.duplicate_email() }
+    changed(mut c, "users.created", account)?
+    venra.done_with(201, "User added", std.json.encode(account))
+}
+
+priv fn update(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let form = c.input()
+    let revision = form.positive("revision")
+    let name = form.text("name", venra.name_rule())
+    let email = form.text("email", venra.email_rule())
+    let slugs = form.maybe_texts("roles", venra.ListRule {})
+    form.check()?
+    let _ = changeable(me, id)?
+    let roles = chosen_roles(me, slugs)?
+    // So there is always an administrator left.
+    if me.id == id && slugs is .Some(kept) && !kept.contains(venra.ADMIN_ROLE) {
+        fail venra.invalid("roles", ["Another administrator has to take this role from you"])
+    }
+    let patch = venra.AccountPatch { name: .Some(name), email: .Some(email), roles, revision: .Some(revision) }
+    let account = match venra.update_account(id, patch)? {
+        .Updated { account } => account,
+        .Stale { account } => fail venra.stale("Someone else changed this user since you opened it", std.json.encode(account)),
+        .Missing => fail venra.missing("User not found"),
+        .DuplicateEmail => fail venra.duplicate_email(),
+    }
+    changed(mut c, "users.updated", account)?
+    venra.done("Saved", std.json.encode(account))
+}
+
+/// Gives someone a temporary password and signs them out everywhere.
+priv fn reset_password(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    let form = c.input()
+    let password = form.text("password", venra.new_password_rule())
+    form.check()?
+    if me.id == id { fail venra.refusal(400, "OWN_PASSWORD", "Change your own password on your account page") }
+    let account = changeable(me, id)?
+    let _ = venra.reset_password(id, venra.hash_password(password)?)?
+    changed(mut c, "users.password-reset", account)?
+    venra.done_plain("The new password works now")
+}
+
+priv fn delete(mut c: venra.Ctx) -> venra.Answer needs { venra.Runtime, sql.Db } fails { venra.Refusal, venra.Trouble, sql.Error } {
+    let me = c.me()?
+    let id = c.param(0)
+    if me.id == id { fail venra.refusal(400, "OWN_ACCOUNT", "You cannot delete your own account") }
+    let account = changeable(me, id)?
+    let _ = venra.delete_accounts([id])?
+    changed(mut c, "users.deleted", account)?
+    venra.done_plain("Deleted")
+}
+
+/// An account in the list, with the names of its roles.
+priv struct Entry { account: venra.Account, roles: str }
+
+priv fn show_users(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let search = c.ask("search") ?? ""
+    let number = c.count("page", 1, 1_000_000)
+    let found = venra.list_accounts(number, 20, search)?
+    let known = venra.all_roles()?
+    let held = venra.roles_of_all(found.accounts.map({ a => a.id.clone() }))?
+    let entries: Vec<Entry> = []
+    for account in found.accounts {
+        let slugs = held.get_cloned_str(account.id) ?? []
+        let names = [role.name.clone() for role in known if slugs.contains(role.slug)]
+        entries.push(Entry { account: account.clone(), roles: std.text.join(names, ", ") })
+    }
+    venra.page(users(c.viewer()?, entries, search, number, (found.total + 19) / 20))
+}
+
+/// What the visitor may do with the account on the page.
+priv struct Reach { change: bool, reset: bool }
+
+priv fn show_user(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let me = c.me()?
+    let account = existing(c.param(0))?
+    let reach = within_reach(me, account.id)?
+    let may = Reach { change: reach && me.may("users.manage"), reset: reach && me.may("users.reset-password") && me.id != account.id }
+    venra.page(user(c.viewer()?, account, may, venra.all_roles()?, venra.roles_of(account.id)?))
+}
+
+/// A role in the list, with what it allows and how many have it.
+priv struct RoleEntry { role: venra.RoleRow, allows: str, members: i64 }
+
+priv fn show_roles(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let known = venra.all_permissions()?
+    let granted = venra.permissions_by_role()?
+    let members = venra.members_by_role()?
+    let entries: Vec<RoleEntry> = []
+    for role in venra.all_roles()? {
+        let slugs = granted.get_cloned_str(role.id) ?? []
+        let names = [p.name.clone() for p in known if slugs.contains(p.slug)]
+        let allows = if role.slug == venra.ADMIN_ROLE { "Everything" } else { std.text.join(names, ", ") }
+        entries.push(RoleEntry { role: role.clone(), allows, members: members.get_cloned_str(role.id) ?? 0 })
+    }
+    venra.page(roles(c.viewer()?, entries))
+}
+
+priv fn show_role(c: venra.Ctx) -> venra.Answer needs { sql.Db } fails { venra.Refusal, sql.Error } {
+    let .Some(found) = venra.role_by_id(c.param(0))? else { fail venra.missing("Role not found") }
+    let granted = venra.permissions_by_role()?.get_cloned_str(found.id) ?? []
+    venra.page(role(c.viewer()?, found, granted, venra.all_permissions()?))
+}
+
+/// The people who may sign in, what each role allows, and everyone's own account.
+pub layer Accounts: venra.Feature needs { venra.Feature, venra.Runtime, sql.Db } {
+    fn declare(mut app: venra.App) {
+        venra.Feature.declare(mut app)
+        declare(mut app)
+    }
+    fn handle(mut c: venra.Ctx) -> venra.Answer fails { venra.Refusal, venra.Trouble, sql.Error } {
+        if c.feature != "accounts" { return venra.Feature.handle(mut c)? }
+        match c.route {
+            "account" => venra.page(account(c.viewer()?)),
+            "users" => show_users(c)?,
+            "new-user" => venra.page(new_user(c.viewer()?, venra.all_roles()?)),
+            "user" => show_user(c)?,
+            "create" => create(mut c)?,
+            "update" => update(mut c)?,
+            "reset-password" => reset_password(mut c)?,
+            "delete" => delete(mut c)?,
+            "roles" => show_roles(c)?,
+            "new-role" => venra.page(new_role(c.viewer()?, venra.all_permissions()?)),
+            _ => show_role(c)?,
+        }
+    }
+    ..
+}
+"##
+
+priv const ACCOUNTS_TESTS: str = r##"namespace app.accounts
+
+test "users can be added, found, changed and deleted by those who may" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        Accounts,
+    } {
+        venra.try_out()?
+        let admin = venra.administrator()?
+        let reader = venra.account_with("Reader", ["users.view"])?
+        let manager = venra.account_with("Manager", ["users.view", "users.manage", "users.reset-password"])?
+        let body = "{\"name\":\"Siti\",\"email\":\"siti@example.com\",\"password\":\"temporary-1\"}"
+
+        assert venra.visitor().get("/users")?.status == 401
+        assert reader.send(.Post, "/api/users", body)?.status == 403
+        assert manager.send(.Post, "/api/users", "{}")?.status == 422
+        assert manager.send(.Post, "/api/users", body)?.status == 201
+        assert manager.send(.Post, "/api/users", body)?.status == 409
+        assert reader.get("/users?search=sit")?.body_text()?.contains(">Siti</a>")
+        assert !reader.get("/users?search=other")?.body_text()?.contains(">Siti</a>")
+
+        let id = sql"SELECT id FROM users WHERE email = 'siti@example.com'".scalar<str>()?
+        assert sql"SELECT must_change_password FROM users WHERE id = $id".scalar<i64>()? == 1
+        assert reader.get("/users/new")?.status == 403
+        assert !reader.get("/users/$id")?.body_text()?.contains("<button>Save</button>")
+        assert manager.get("/users/$id")?.body_text()?.contains("<button>Save</button>")
+
+        let renamed = "{\"revision\":1,\"name\":\"Siti Aminah\",\"email\":\"siti@example.com\"}"
+        assert manager.send(.Put, "/api/users/$id", renamed)?.status == 200
+        // The same form again: it was opened before the change above.
+        assert manager.send(.Put, "/api/users/$id", renamed)?.status == 409
+        assert manager.send(.Post, "/api/users/$id/password", "{\"password\":\"temporary-2\"}")?.status == 200
+
+        assert reader.send(.Delete, "/api/users/$id")?.status == 403
+        assert manager.send(.Delete, "/api/users/${manager.id}")?.status == 400
+        assert manager.send(.Delete, "/api/users/$id")?.status == 200
+        assert admin.get("/users/$id")?.status == 404
+    }
+}
+
+test "nobody changes an account that may do more, and only administrators give out roles" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        Accounts,
+    } {
+        venra.try_out()?
+        let admin = venra.administrator()?
+        let manager = venra.account_with("Manager", ["users.view", "users.manage", "users.reset-password"])?
+        let other = venra.account_with("Other", ["roles.view"])?
+        let helper = venra.account_with("Helper", ["users.view", "users.reset-password"])?
+        let member = venra.account_with("Member", [])?
+        assert helper.send(.Post, "/api/users/${member.id}/password", "{\"password\":\"temporary-1\"}")?.status == 200
+        assert helper.send(.Delete, "/api/users/${member.id}")?.status == 403
+        for id in [admin.id.clone(), other.id.clone()] {
+            assert manager.send(.Put, "/api/users/$id", "{\"revision\":1,\"name\":\"Mine\",\"email\":\"mine@example.com\"}")?.status == 403
+            assert manager.send(.Post, "/api/users/$id/password", "{\"password\":\"temporary-1\"}")?.status == 403
+            assert manager.send(.Delete, "/api/users/$id")?.status == 403
+            assert !manager.get("/users/$id")?.body_text()?.contains("<button>Save</button>")
+        }
+
+        let promoted = "{\"revision\":1,\"name\":\"Manager\",\"email\":\"manager@example.com\",\"roles\":[\"admin\"]}"
+        assert manager.send(.Put, "/api/users/${manager.id}", promoted)?.status == 403
+        assert admin.send(.Put, "/api/users/${manager.id}", promoted)?.status == 200
+        assert venra.is_admin(manager.id)?
+        let unknown = "{\"revision\":1,\"name\":\"Other\",\"email\":\"other@example.com\",\"roles\":[\"nobody\"]}"
+        assert admin.send(.Put, "/api/users/${other.id}", unknown)?.status == 422
+        let resigned = "{\"revision\":1,\"name\":\"Admin\",\"email\":\"admin@example.com\",\"roles\":[]}"
+        assert admin.send(.Put, "/api/users/${admin.id}", resigned)?.status == 422
+    }
+}
+
+test "roles show what they allow, and everyone has an account page" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
+        venra.Feature.Base,
+        venra.Auth(.Closed),
+        Accounts,
+    } {
+        venra.try_out()?
+        let admin = venra.administrator()?
+        let reader = venra.account_with("Reader", ["roles.view"])?
+        assert admin.send(.Post, "/api/roles", "{\"name\":\"Clerk\",\"slug\":\"clerk\",\"permissions\":[\"users.view\"]}")?.status == 201
+        let id = sql"SELECT id FROM roles WHERE slug = 'clerk'".scalar<str>()?
+        assert reader.get("/roles")?.body_text()?.contains("<td>View Users</td>")
+        assert reader.get("/roles/new")?.status == 403
+        assert !reader.get("/roles/$id")?.body_text()?.contains("<button>Save</button>")
+        assert admin.get("/roles/new")?.status == 200
+        assert admin.get("/roles/$id")?.body_text()?.contains("<button>Save</button>")
+        // Nobody changes what administrators may do.
+        assert !admin.get("/roles/venra-role-admin")?.body_text()?.contains("<button>Save</button>")
+        assert reader.get("/users")?.status == 403
+        assert reader.get("/account")?.status == 200
+    }
+}
+"##
+
+priv const ACCOUNTS_VIEWS: str = r##"@view users(me: venra.Viewer, entries: [Entry], search: str, number: i64, last: i64)
+@wrap app.layout.shell("Users", me)
+<div class="top">
+  <h1>Users</h1>
+  @if me.may("users.manage")
+  <a class="button" href="/users/new">Add</a>
+  @end
+</div>
+<form class="find" action="/users" role="search" data-into="users">
+  <label>Find by name or email <input name="search" type="search" value="{{ search }}" autocomplete="off" data-autosubmit></label>
+</form>
+{{-- Fetched again whenever someone changes a user or a role. --}}
+<section id="users" data-live="users.changed auth.roles-changed" aria-label="Users">
+  @if entries.len > 0
+  <div class="scroll">
+    <table>
+      <thead><tr><th scope="col">Name</th><th scope="col">Email</th><th scope="col">Roles</th></tr></thead>
+      <tbody>
+        @for entry in entries
+        <tr id="user-{{ entry.account.id }}">
+          <td><a href="/users/{{ entry.account.id }}">{{ entry.account.name }}</a></td>
+          <td>{{ entry.account.email }}</td>
+          <td>{{ entry.roles }}</td>
+        </tr>
+        @end
+      </tbody>
+    </table>
+  </div>
+  @else
+  <p>Nobody matches “{{ search }}”.</p>
+  @end
+  @if last > 1
+  <nav class="steps" aria-label="Pages">
+    @if number > 1
+    <a href="/users?page={{ number - 1 }}&amp;search={{ search }}" data-into="users">Newer</a>
+    @end
+    @if number < last
+    <a href="/users?page={{ number + 1 }}&amp;search={{ search }}" data-into="users">Older</a>
+    @end
+  </nav>
+  @end
+</section>
+@end
+@end
+
+@view new_user(me: venra.Viewer, choices: [venra.RoleRow])
+@wrap app.layout.shell("Add a user", me)
+<h1>Add a user</h1>
+<form action="/api/users" method="post" data-then="/users">
+  <label>Name <input name="name" maxlength="100" autocomplete="off" required autofocus></label>
+  <p data-error="name" role="alert"></p>
+  <label>Email <input name="email" type="email" autocomplete="off" required></label>
+  <p data-error="email" role="alert"></p>
+  <label>Temporary password <input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+  <p class="hint">They choose their own when they first sign in.</p>
+  <p data-error="password" role="alert"></p>
+  @if me.admin
+  {{ role_ticks(choices, []) }}
+  @end
+  <p data-error role="alert"></p>
+  <div class="actions">
+    <button>Save</button>
+    <a href="/users">Back to users</a>
+  </div>
+</form>
+@end
+@end
+
+{{-- What two people change at the same time is merged. --}}
+@view user(me: venra.Viewer, account: venra.Account, may: Reach, choices: [venra.RoleRow], held: Vec<str>)
+@wrap app.layout.shell(account.name, me)
+<h1>{{ account.name }}</h1>
+<form id="user" action="/api/users/{{ account.id }}" method="post" data-method="put" data-then="/users" data-live="users.changed auth.roles-changed">
+  <input type="hidden" name="revision" value="{{ account.revision }}" data-number>
+  <p data-notice role="status"></p>
+  <fieldset disabled?="{{ !may.change }}">
+    <label>Name <input name="name" value="{{ account.name }}" maxlength="100" autocomplete="off" required></label>
+    <p data-error="name" role="alert"></p>
+    <label>Email <input name="email" type="email" value="{{ account.email }}" autocomplete="off" required></label>
+    <p data-error="email" role="alert"></p>
+  </fieldset>
+  {{-- Disabled fields are not sent, so the roles of an account stay as they are unless an administrator saves it. --}}
+  <fieldset disabled?="{{ !me.admin }}">
+    {{ role_ticks(choices, held) }}
+  </fieldset>
+  <p data-error role="alert"></p>
+  <div class="actions">
+    @if may.change
+    <button>Save</button>
+    @end
+    <a href="/users">Back to users</a>
+  </div>
+</form>
+@if may.reset
+<h2>New password</h2>
+<form action="/api/users/{{ account.id }}/password" method="post">
+  <label>Temporary password <input name="password" type="password" minlength="8" autocomplete="new-password" required></label>
+  <p class="hint">Signs {{ account.name }} out everywhere. They choose their own when they sign in again.</p>
+  <p data-error="password" role="alert"></p>
+  <p data-error role="alert"></p>
+  <p data-notice role="status"></p>
+  <div class="actions"><button class="quiet">Set password</button></div>
+</form>
+@end
+@if may.change && me.id != account.id
+<h2>Delete</h2>
+<form action="/api/users/{{ account.id }}" method="post" data-method="delete" data-then="/users" data-confirm="Delete {{ account.name }}? This cannot be undone.">
+  <div class="actions"><button class="quiet">Delete {{ account.name }}</button></div>
+</form>
+@end
+@end
+@end
+
+@view role_ticks(choices: [venra.RoleRow], held: Vec<str>)
+<fieldset class="ticks">
+  <legend>Roles</legend>
+  @for role in choices
+  <label class="tick"><input type="checkbox" name="roles[]" value="{{ role.slug }}" checked?="{{ held.contains(role.slug) }}"> {{ role.name }}</label>
+  @end
+</fieldset>
+<p data-error="roles" role="alert"></p>
+@end
+
+@view roles(me: venra.Viewer, entries: [RoleEntry])
+@wrap app.layout.shell("Roles", me)
+<div class="top">
+  <h1>Roles</h1>
+  @if me.may("roles.create")
+  <a class="button" href="/roles/new">Add</a>
+  @end
+</div>
+<section id="roles" data-live="auth.roles-changed" aria-label="Roles">
+  <div class="scroll">
+    <table class="wrap">
+      <thead><tr><th scope="col">Name</th><th scope="col">Allows</th><th scope="col" class="number">Users</th></tr></thead>
+      <tbody>
+        @for entry in entries
+        <tr id="role-{{ entry.role.id }}">
+          <td><a href="/roles/{{ entry.role.id }}">{{ entry.role.name }}</a></td>
+          <td>{{ entry.allows }}</td>
+          <td class="number">{{ entry.members }}</td>
+        </tr>
+        @end
+      </tbody>
+    </table>
+  </div>
+</section>
+@end
+@end
+
+@view new_role(me: venra.Viewer, permissions: [venra.PermissionRow])
+@wrap app.layout.shell("Add a role", me)
+<h1>Add a role</h1>
+<form action="/api/roles" method="post" data-then="/roles">
+  {{ role_fields("", "", "", [], permissions, me.admin) }}
+  <p data-error role="alert"></p>
+  <div class="actions">
+    <button>Save</button>
+    <a href="/roles">Back to roles</a>
+  </div>
+</form>
+@end
+@end
+
+@view role(me: venra.Viewer, role: venra.RoleRow, granted: Vec<str>, permissions: [venra.PermissionRow])
+@let own = role.slug == venra.ADMIN_ROLE
+@wrap app.layout.shell(role.name, me)
+<h1>{{ role.name }}</h1>
+@if own
+<p>Administrators may do everything. This role cannot be changed.</p>
+@end
+<form id="role" action="/api/roles/{{ role.id }}" method="post" data-method="put" data-then="/roles" data-live="auth.roles-changed">
+  <input type="hidden" name="revision" value="{{ role.revision }}" data-number>
+  <p data-notice role="status"></p>
+  <fieldset disabled?="{{ own || !me.may("roles.edit") }}">
+    {{ role_fields(role.name, role.slug, role.description ?? "", granted, permissions, me.admin) }}
+  </fieldset>
+  <p data-error role="alert"></p>
+  <div class="actions">
+    @if !own && me.may("roles.edit")
+    <button>Save</button>
+    @end
+    <a href="/roles">Back to roles</a>
+  </div>
+</form>
+@if !own && me.may("roles.delete")
+<form action="/api/roles" method="post" data-method="delete" data-then="/roles" data-confirm="Delete {{ role.name }}? Whoever has it loses what it allows.">
+  <input type="hidden" name="ids[]" value="{{ role.id }}">
+  <div class="actions"><button class="quiet">Delete</button></div>
+</form>
+@end
+@end
+@end
+
+@view role_fields(name: str, slug: str, description: str, granted: Vec<str>, permissions: [venra.PermissionRow], may_grant: bool)
+<label>Name <input name="name" value="{{ name }}" minlength="2" maxlength="100" autocomplete="off" required></label>
+<p data-error="name" role="alert"></p>
+<label>Short name <input name="slug" value="{{ slug }}" minlength="2" maxlength="100" autocomplete="off" spellcheck="false" required></label>
+<p class="hint">Lowercase letters, numbers and hyphens, such as shop-clerk.</p>
+<p data-error="slug" role="alert"></p>
+<label>Description <textarea name="description" rows="2" maxlength="500">{{ description }}</textarea></label>
+<p data-error="description" role="alert"></p>
+{{-- Only administrators decide what a role allows. --}}
+<fieldset class="ticks" disabled?="{{ !may_grant }}">
+  <legend>Allows</legend>
+  @for p in permissions
+  <label class="tick"><input type="checkbox" name="permissions[]" value="{{ p.slug }}" checked?="{{ granted.contains(p.slug) }}"> {{ p.name }}</label>
+  @end
+</fieldset>
+<p data-error="permissions" role="alert"></p>
+@end
+
+@view account(me: venra.Viewer)
+@wrap app.layout.shell("Your account", me)
+<h1>Your account</h1>
+<p>You are {{ me.name }} and sign in as {{ me.email }}.</p>
+<h2>Change your password</h2>
+<form action="/api/auth/change-password" method="post">
+  <label>Current password <input name="current_password" type="password" autocomplete="current-password" required></label>
+  <p data-error="current_password" role="alert"></p>
+  <label>New password <input name="new_password" type="password" minlength="8" autocomplete="new-password" required></label>
+  <p data-error="new_password" role="alert"></p>
+  <p data-error role="alert"></p>
+  <p data-notice role="status"></p>
+  <div class="actions"><button>Save password</button></div>
+</form>
+@end
+@end
+"##
+
+/// The links to these pages in the layout, for those who may open them.
+priv const ACCOUNTS_LINKS: str = r#"    @if me.may("users.view")
+    <a href="/users" aria-current?="{{ view.when(title == "Users", "page") }}">Users</a>
+    @end
+    @if me.may("roles.view")
+    <a href="/roles" aria-current?="{{ view.when(title == "Roles", "page") }}">Roles</a>
+    @end
+    <a href="/account" aria-current?="{{ view.when(title == "Your account", "page") }}">Your account</a>
+"#

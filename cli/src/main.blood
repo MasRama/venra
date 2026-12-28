@@ -10,6 +10,8 @@ Usage: venra <command>
       Add a feature: a table, permissions, pages to find, add, change and delete
       items, an API and a test. For example:
       venra make feature products name price:number status:draft/ready notes:long:optional
+  make accounts
+      Add pages for the people who may sign in and for what each role allows.
   views [--check]
       Turn the .venra templates in src into Blood. With --check, only report
       those that are out of date.
@@ -28,7 +30,8 @@ priv fn perform(args: Vec<str>) -> u8 needs { Machine } fails { cli.Problem, std
     match first {
         "new" => cli.create_app(cli.read_order(args, std.sys.Env.var_non_empty("VENRA_FRAMEWORK"))?)?,
         "make" => {
-            if args.len() < 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name> [<field>..]\n\n${std.text.trim(cli.FIELD_HELP)}") }
+            if args.len() == 2 && args[1] == "accounts" { return cli.create_accounts()? }
+            if args.len() < 3 || args[1] != "feature" { fail cli.problem("Usage: venra make feature <name> [<field>..], or venra make accounts\n\n${std.text.trim(cli.FIELD_HELP)}") }
             cli.create_feature(args[2], args[3..])?
         }
         "views" => {
