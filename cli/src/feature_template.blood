@@ -20,7 +20,7 @@ priv fn declare(mut app: venra.App) {
   id TEXT PRIMARY KEY,
 {{columns}}  revision INTEGER NOT NULL,
   created_at INTEGER NOT NULL
-);"#)
+);{{indexes}}"#)
     app.permission("{{name}}", "view", "View {{title}}")
     app.permission("{{name}}", "manage", "Manage {{title}}")
     app.activity("{{name}}.created", "{{title}}: created", .Create)
@@ -148,10 +148,10 @@ test "{{name}} can be created, found, changed and deleted by those who may" {
         venra.Runtime.Live(venra.test_config(), venra.Vars.parse("")),
         venra.Feature.Base,
         venra.Auth(.Closed),
-        {{pascal}},
+{{test_layers}}        {{pascal}},
     } {
         venra.try_out()?
-        let reader = venra.account_with("Reader", ["{{name}}.view"])?
+{{test_rows}}        let reader = venra.account_with("Reader", ["{{name}}.view"])?
         let editor = venra.account_with("Editor", ["{{name}}.view", "{{name}}.manage"])?
         let first = "{{body}}"
         let second = "{{changed}}"
@@ -187,16 +187,16 @@ priv const FEATURE_PAGE: [(str, str); 4] = [
     let search = c.ask("search") ?? ""
     let number = c.count("page", 1, 1_000_000)
     let found = find(search, number, 20)?
-    venra.page(page(c.viewer()?, found.items, search, number, (found.total + 19) / 20))
+    venra.page(page(c.viewer()?, found.items, search, number, (found.total + 19) / 20{{list_args}}))
 }
-
+{{link_code}}
 /// What the form for a new item starts with.
 priv fn blank() -> Item { Item { id: "", {{blanks}}revision: 1, created_at: 0 } }
 
 "#),
     ("{{page_match}}", r#"            "page" => show_list(c)?,
-            "new" => venra.page(form(c.viewer()?, blank())),
-            "open" => venra.page(form(c.viewer()?, existing(c.param(0))?)),
+            "new" => venra.page(form(c.viewer()?, blank(){{form_args}})),
+            "open" => venra.page(form(c.viewer()?, existing(c.param(0))?{{form_args}})),
 "#),
     ("{{page_test}}", r#"        assert venra.visitor().get("/{{name}}")?.status == 401
         assert reader.get("/{{name}}")?.body_text()?.contains(">First</a>")
@@ -208,7 +208,7 @@ priv fn blank() -> Item { Item { id: "", {{blanks}}revision: 1, created_at: 0 } 
 "#),
 ]
 
-priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], search: str, number: i64, last: i64)
+priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], search: str, number: i64, last: i64{{list_params}})
 @wrap app.layout.shell("{{title}}", me)
 <div class="top">
   <h1>{{title}}</h1>
@@ -220,7 +220,7 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
   <label>Find by {{first_lower}} <input name="search" type="search" value="{{ search }}" autocomplete="off" data-autosubmit></label>
 </form>
 {{-- Fetched again whenever someone changes {{name}}. --}}
-<section id="{{name}}" data-live="{{name}}.changed" aria-label="{{title}}">
+<section id="{{name}}" data-live="{{name}}.changed{{topics}}" aria-label="{{title}}">
   @if items.len > 0
   <div class="scroll">
     <table>
@@ -255,13 +255,13 @@ priv const FEATURE_VIEWS: str = r##"@view page(me: venra.Viewer, items: [Item], 
 @end
 
 {{-- For a new item, which has no id yet, and for one that exists. What two people change at the same time is merged. --}}
-@view form(me: venra.Viewer, item: Item)
+@view form(me: venra.Viewer, item: Item{{form_params}})
 @let new = item.id == ""
 @let title = if new { "Add to {{title}}" } else { item.{{first}}.clone() }
 @let action = if new { "/api/{{name}}" } else { "/api/{{name}}/${item.id}" }
 @wrap app.layout.shell(title, me)
 <h1>{{ title }}</h1>
-<form id="item" action="{{ action }}" method="post" data-method="{{ if new { "post" } else { "put" } }}" data-then="/{{name}}" data-live?="{{ view.when(!new, "{{name}}.changed") }}">
+<form id="item" action="{{ action }}" method="post" data-method="{{ if new { "post" } else { "put" } }}" data-then="/{{name}}" data-live?="{{ view.when(!new, "{{name}}.changed{{topics}}") }}">
   <input type="hidden" name="revision" value="{{ item.revision }}" data-number>
   <p data-notice role="status"></p>
   <fieldset disabled?="{{ !me.may("{{name}}.manage") }}">

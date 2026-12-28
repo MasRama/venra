@@ -1,7 +1,7 @@
 namespace cli
 
 /// What a field of a feature holds.
-pub enum FieldKind { Text, Long, Email, Date, Number, YesNo, Choice { of: Vec<str> } }
+pub enum FieldKind { Text, Long, Email, Date, Number, YesNo, Choice { of: Vec<str> }, Item { of: Table } }
 
 /// One field, as named after `venra make feature <name>`.
 pub struct Field { pub name: str, pub kind: FieldKind, pub optional: bool }
@@ -15,6 +15,8 @@ A field is <name>, <name>:<kind> or <name>:<kind>:optional. Kinds:
   date      a day
   email     an email address
   a/b/c     one of the words between the slashes, such as draft/ready
+  users     the account of a person
+  <feature> an item of a feature you made before, such as category:categories
 """
 
 /// Every item has these already.
@@ -23,7 +25,7 @@ priv const OWN_FIELDS: [str; 3] = ["id", "revision", "created_at"]
 /// Words Blood or SQL would read as something else than a name.
 priv const RESERVED: str = " break const continue else ensures enum false fn for if let loop match move mut namespace priv recur region requires return self struct test true while add all alter and as autoincrement between case check collate commit constraint create default deferrable delete distinct drop escape exists foreign from group having in index insert intersect into is isnull join limit not nothing notnull null on or order primary references select set table then to transaction union unique update using values when where "
 
-priv fn field_kind(word: str, whole: str) -> FieldKind fails { Problem } {
+priv fn field_kind(word: str, whole: str, tables: [Table]) -> FieldKind fails { Problem } {
     match word {
         "text" => .Text,
         "long" => .Long,
@@ -32,6 +34,7 @@ priv fn field_kind(word: str, whole: str) -> FieldKind fails { Problem } {
         "date" => .Date,
         "email" => .Email,
         _ => {
+            for table in tables { if table.name == snake(word) { return .Item { of: table.clone() } } }
             let of = word.split("/")
             if of.len() < 2 { fail problem("Unknown kind \"$word\" in \"$whole\".\n\n${std.text.trim(FIELD_HELP)}") }
             for i in 0..of.len() {
@@ -43,16 +46,17 @@ priv fn field_kind(word: str, whole: str) -> FieldKind fails { Problem } {
     }
 }
 
-/// Reads the words after the feature's name. Without any, a feature has a title.
-pub fn read_fields(words: [str]) -> Vec<Field> fails { Problem } {
+/// Reads the words after the feature's name. Without any, a feature has a title. Items of `tables` can be named as a kind.
+pub fn read_fields(words: [str], tables: [Table]) -> Vec<Field> fails { Problem } {
     let out: Vec<Field> = []
     for word in words {
         let parts = word.split(":")
         let optional = parts.len() > 1 && parts[parts.len() - 1] == "optional"
         let known = if optional { parts.len() - 1 } else { parts.len() }
         if known > 2 { fail problem("Cannot read \"$word\".\n\n${std.text.trim(FIELD_HELP)}") }
-        let kind = field_kind(if known == 2 { parts[1].clone() } else { "text" }, word)?
+        let kind = field_kind(if known == 2 { parts[1].clone() } else { "text" }, word, tables)?
         let name = snake(parts[0])
+        if kind is .Item { of: _ } && is_kebab(parts[0]) && !name.ends_with("_id") { name.push("_id") }
         if !is_kebab(std.text.replace(name, "_", "-")) {
             fail problem("Invalid field name \"${parts[0]}\". Use lowercase letters, numbers, and single hyphens; start with a letter.")
         }
@@ -69,15 +73,18 @@ pub fn read_fields(words: [str]) -> Vec<Field> fails { Problem } {
     out
 }
 
-/// `due_date` as `Due date`: the text people read.
+/// `due_date` as `Due date`: the text people read. A field for another item leaves out its `_id`.
 pub fn label(f: Field) -> str {
-    let text = std.text.replace(f.name, "_", " ")
+    let text = std.text.replace(if f.kind is .Item { of: _ } { thing(f) } else { f.name.clone() }, "_", " ")
     let first: view str = text[0..1]
     let rest: view str = text[1..]
     "${std.text.ascii_upper_str(first.to_owned())}${rest.to_owned()}"
 }
 
 priv fn choices_name(f: Field) -> str { "${std.text.ascii_upper_str(f.name)}_CHOICES" }
+
+/// `category_id` as `category`: what the names around another item start with.
+priv fn thing(f: Field) -> str { std.text.strip_suffix(f.name, "_id") ?? f.name.clone() }
 
 priv fn blood_type(f: Field) -> str {
     let plain = match f.kind { .Number => "i64", .YesNo => "bool", _ => "str" }
@@ -86,7 +93,8 @@ priv fn blood_type(f: Field) -> str {
 
 priv fn sql_type(f: Field) -> str {
     let plain = match f.kind { .Number | .YesNo => "INTEGER", _ => "TEXT" }
-    if f.optional { plain } else { "$plain NOT NULL" }
+    let needed = if f.optional { plain } else { "$plain NOT NULL" }
+    if f.kind is .Item { of } { "$needed REFERENCES \"${of.name}\" (id)" } else { needed }
 }
 
 /// The value of a new item's field, before anyone filled it in.
@@ -111,6 +119,7 @@ priv fn reading(f: Field) -> str {
         .Date => "form.text$none(\"${f.name}\", venra.date_rule())",
         .Number => "form.number$none(\"${f.name}\")",
         .YesNo => "form.flag(\"${f.name}\")",
+        .Item { of: _ } => "form.text$none(\"${f.name}\", venra.TextRule { ${must}max: 100 })",
         .Choice { of: _ } => "form.choice$none(\"${f.name}\", ${choices_name(f)})",
     }
 }
@@ -130,6 +139,7 @@ priv fn sample(f: Field, first: str) -> str {
         .Number => "7",
         .YesNo => "true",
         .Choice { of } => "\\\"${of[0]}\\\"",
+        .Item { of } => "\\\"${sample_id(of)}\\\"",
     }
 }
 
@@ -156,6 +166,10 @@ priv fn control(f: Field, first: bool) -> str {
             let choice = "      @for choice in ${choices_name(f)}\n      <option selected?=\"{{ $chosen }}\">{{ choice }}</option>\n      @end\n"
             " <select name=\"$n\"$must>$empty\n$choice    </select>"
         }
+        .Item { of: _ } => {
+            let chosen = if f.optional { "item.$n.clone() ?? \"\"" } else { "item.$n" }
+            " <select name=\"$n\"$must>\n      <option value=\"\"></option>\n      @for choice in ${thing(f)}_choices\n      <option value=\"{{ choice.id }}\" selected?=\"{{ choice.id == ($chosen) }}\">{{ choice.name }}</option>\n      @end\n    </select>"
+        }
     }
     "$start$input$end    <p data-error=\"$n\" role=\"alert\"></p>\n"
 }
@@ -165,6 +179,10 @@ priv fn cell(f: Field) -> str {
     match f.kind {
         .YesNo => "          <td>{{ if item.${f.name} { \"Yes\" } else { \"No\" } }}</td>\n",
         .Number => "          <td class=\"number\">{{ item.${f.name} }}</td>\n",
+        .Item { of: _ } => {
+            let id = if f.optional { "item.${f.name}.clone() ?? \"\"" } else { "item.${f.name}" }
+            "          <td>{{ ${thing(f)}_names.get_cloned_str($id) ?? \"\" }}</td>\n"
+        }
         _ => "          <td>{{ item.${f.name} }}</td>\n",
     }
 }
@@ -185,6 +203,8 @@ pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
     let cells: str = ""
     let body: str = ""
     let changed: str = ""
+    let indexes: str = ""
+    let links = links_of(fields)
     for i in 0..fields.len() {
         let f = fields[i]
         let n = f.name.clone()
@@ -192,6 +212,7 @@ pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
             consts.push("priv const ${choices_name(f)}: [str; ${of.len()}] = [${std.text.join(of.map({ c => "\"$c\"" }), ", ")}]\n")
         }
         columns.push("  $n ${sql_type(f)},\n")
+        if f.kind is .Item { of: _ } { indexes.push("\nCREATE INDEX \"{{snake}}_$n\" ON \"{{snake}}\" ($n);") }
         members.push("    $n: ${blood_type(f)},\n")
         names.push("$n, ")
         blanks.push("$n: ${blank(f)}, ")
@@ -209,6 +230,15 @@ pub fn field_pieces(fields: [Field]) -> Vec<(str, str)> {
     }
     let sent: view str = body[1..]
     [
+        ("{{indexes}}", indexes),
+        ("{{link_code}}", links.code),
+        ("{{list_params}}", links.list_params),
+        ("{{list_args}}", links.list_args),
+        ("{{form_params}}", links.form_params),
+        ("{{form_args}}", links.form_args),
+        ("{{topics}}", links.topics),
+        ("{{test_layers}}", links.layers),
+        ("{{test_rows}}", links.rows),
         ("{{consts}}", consts),
         ("{{columns}}", columns),
         ("{{members}}", members),

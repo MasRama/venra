@@ -129,7 +129,7 @@ blood test
 venra doctor
 ```
 
-`make feature` writes a table, permissions, pages to find, add, change and delete items, an API and a test. `venra make feature` alone lists the kinds of fields.
+`make feature` writes a table, permissions, pages to find, add, change and delete items, an API and a test. A field such as `category:categories` lets people choose an item of a feature you made before, `seller:users` an account. `venra make feature` alone lists the kinds of fields.
 
 - `src/main.blood` stacks the features. `venra.Auth(.Closed)` allows no registration; `.Open` does.
 - `src/<feature>.blood` holds one feature. Each route names who may call it.
@@ -187,7 +187,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 
 | | |
 | --- | --- |
-| `venra make feature <name> <field>..` | Start here for anything with its own table. `venra make feature` alone lists the kinds of fields |
+| `venra make feature <name> <field>..` | Start here for anything with its own table. `venra make feature` alone lists the kinds of fields. `category:categories` points at an item of a feature made before, so make that one first |
 | `venra make accounts` | Pages to add people, reset passwords and set what each role allows. Run it once, as soon as a second person uses the application |
 | `venra views` | Turns the `.venra` files into Blood. Run it after changing one, before `blood check` |
 | `blood check` | Types, effects and routes. Takes seconds; run it after every change |
@@ -208,6 +208,7 @@ A web application on Venra, written in Blood 0.0.23. No Node, no bundler, no Jav
 - Never edit a migration that has been released. Add another one below it, with a later number.
 - Read input with `c.input()` and end with `form.check()?`, so every wrong field is reported at once.
 - Turn a visitor down with `fail venra.missing(..)`, `venra.forbidden()`, `venra.invalid(field, [..])` or `venra.refusal(status, code, message)`. `venra.trouble(..)` is for faults of the application; visitors see a plain 500.
+- A table that points at another one says `REFERENCES "<table>" (id)`. Deleting an item that others still point at is then turned down with 409 by itself.
 - Values in SQL go in as `sql".. WHERE id = $id"`, which binds them. Never build SQL from text.
 - After a change that others can see: `venra.publish("<feature>.changed")?`, and `data-live="<feature>.changed"` with an `id` on the part of the page that shows it.
 - Work that may be slow or fail, such as calling another service, goes in a job: `app.job("<name>")`, `venra.enqueue("<feature>/<name>", data)?` and `fn work` in the feature's layer. Mail goes with `venra.send_mail(venra.Mail { .. })?`.

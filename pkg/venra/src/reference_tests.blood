@@ -1,0 +1,46 @@
+namespace venra
+
+/// Shelves, and books that each stand on one.
+layer Library: Feature needs { Feature, sql.Db } {
+    fn declare(mut app: App) {
+        Feature.declare(mut app)
+        app.begin("library")
+        app.migration("1_library.sql", r#"CREATE TABLE shelves (id TEXT PRIMARY KEY);
+CREATE TABLE books (id TEXT PRIMARY KEY, shelf_id TEXT NOT NULL REFERENCES shelves (id));
+INSERT INTO shelves (id) VALUES ('full'), ('empty');
+INSERT INTO books (id, shelf_id) VALUES ('first', 'full');"#)
+        app.put("/api/books/{id}", "place", .Public)
+        app.delete("/api/shelves/{id}", "remove", .Public)
+    }
+    fn handle(mut c: Ctx) -> Answer fails { Refusal, Trouble, sql.Error } {
+        if c.feature != "library" { return Feature.handle(mut c)? }
+        let id = c.param(0)
+        if c.route == "place" {
+            let form = c.input()
+            let shelf = form.text("shelf_id", TextRule {})
+            let _ = sql"UPDATE books SET shelf_id = $shelf WHERE id = $id".exec()?
+        } else { let _ = sql"DELETE FROM shelves WHERE id = $id".exec()? }
+        done_plain("OK")
+    }
+    ..
+}
+
+test "an item others belong to stays, and nothing belongs to an item that is gone" {
+    provide {
+        std.sys.Host,
+        sql.sqlite.Memory,
+        http.SseHub.Memory(http.SseHubConfig {}),
+        Runtime.Live(test_config(), Vars.parse("")),
+        Feature.Base,
+        Auth(.Closed),
+        Library,
+    } {
+        try_out()?
+        let kept = visitor().send(.Delete, "/api/shelves/full")?
+        assert kept.status == 409 && kept.body_text()?.contains("\"code\":\"IN_USE\"")
+        assert visitor().send(.Delete, "/api/shelves/empty")?.status == 200
+        let lost = visitor().send(.Put, "/api/books/first", "{\"shelf_id\":\"empty\"}")?
+        assert lost.status == 409 && lost.body_text()?.contains("\"code\":\"GONE\"")
+        assert visitor().send(.Put, "/api/books/first", "{\"shelf_id\":\"full\"}")?.status == 200
+    }
+}

@@ -309,6 +309,10 @@ priv fn call_feature(r: Incoming, pass: Pass, route: Route) -> Outgoing needs { 
             for h in c.headers { out.headers.push(h.clone()) }
             out
         }
+        // The database keeps items that belong together. Whoever asked can do something about it, so it is no fault.
+        sql.Error.ForeignKeyViolation => turned_down(r, if r.method == .Delete {
+            refusal(409, "IN_USE", "Something else still belongs to this, so it cannot be deleted")
+        } else { refusal(409, "GONE", "Something this belongs to does not exist any more") }),
         Trouble { what } => broken(r, pass, what),
         e => broken(r, pass, "$e"),
     }

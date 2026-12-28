@@ -56,6 +56,17 @@ priv fn sources() -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError }
     out
 }
 
+/// The tables of the features in `src`, and that of the accounts.
+priv fn known_tables() -> Vec<Table> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let found: Vec<(str, str, Vec<Column>)> = []
+    for entry in std.sys.Fs.list("src")? {
+        let name = std.text.strip_suffix(entry.name, ".blood") ?? { continue }
+        let text = std.sys.Fs.read_text("src/${entry.name}") ?? { fail problem("Cannot read src/${entry.name}.") }
+        if columns_of(name, text) is .Some(columns) { found.push((name.clone(), "app.$name.${pascal(std.text.replace(name, "_", "-"))}", columns.clone())) }
+    }
+    linked_tables(found)
+}
+
 /// `layout` with `link` added at the end of its first `<nav>`, or nothing when it has none.
 pub fn with_link(layout: str, link: str) -> Option<str> {
     let out: str = ""
@@ -97,8 +108,8 @@ priv fn add_layer(main: str, layer: str) needs { std.sys.Fs, std.sys.Stdio } fai
 /// Adds a feature with the fields in `words` to the application in the current folder. Nothing that exists is overwritten.
 pub fn create_feature(name: str, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     check_feature_name(name)?
-    let pieces = field_pieces(read_fields(words)?)
     if !std.sys.Fs.exists(MAIN)? { fail problem("There is no $MAIN here. Run this in the folder of a Venra application.") }
+    let pieces = field_pieces(read_fields(words, known_tables()?)?)
     let file = "src/${snake(name)}.blood"
     let tests = "src/${snake(name)}_tests.blood"
     let view = "src/${snake(name)}.venra"

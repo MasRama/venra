@@ -46,14 +46,14 @@ test "a migration number is used once" {
 
 priv fn refusal_of(words: [str]) -> str {
     try {
-        let _ = read_fields(words)?
+        let _ = read_fields(words, [])?
         ""
     } catch { Problem { what } => what }
 }
 
 test "fields" {
-    assert read_fields([])?[0].name == "title"
-    let fields = read_fields(["name", "due-date:date:optional", "status:draft/in-review", "active:yes-no"])?
+    assert read_fields([], [])?[0].name == "title"
+    let fields = read_fields(["name", "due-date:date:optional", "status:draft/in-review", "active:yes-no"], [])?
     assert fields.len() == 4 && fields[1].name == "due_date" && fields[1].optional && label(fields[1]) == "Due date"
     assert fields[2].kind is .Choice { of } && of == ["draft", "in-review"]
     assert refusal_of(["name:money"]).contains("Unknown kind \"money\"")
@@ -65,4 +65,19 @@ test "fields" {
     assert refusal_of(["name", "Price"]).contains("Invalid field name")
     assert refusal_of(["name", "done:yes-no:optional"]).contains("cannot be optional")
     for bad in ["price:number", "name:optional", "body:long"] { assert refusal_of([bad.clone()]).contains("The first field") }
+}
+
+test "fields point at items of the features that are there" {
+    let shops = columns_of("shops", "CREATE TABLE \"shops\" (\n  id TEXT PRIMARY KEY,\n  city TEXT,\n  name TEXT NOT NULL,\n  owner_id TEXT NOT NULL REFERENCES \"users\" (id),\n  revision INTEGER NOT NULL\n);") ?? []
+    let shelves = columns_of("shelves", "CREATE TABLE \"shelves\" (\n  id TEXT PRIMARY KEY,\n  code TEXT NOT NULL,\n  shop_id TEXT NOT NULL REFERENCES \"shops\" (id)\n);") ?? []
+    // In the order of their files, a table can come before the one it points at.
+    let tables = linked_tables([("shelves", "app.shelves.Shelves", shelves), ("shops", "app.shops.Shops", shops)])
+    let fields = read_fields(["name", "shelf:shelves", "seller-id:users:optional"], tables)?
+    assert fields[1].name == "shelf_id" && label(fields[1]) == "Shelf"
+    assert fields[2].name == "seller_id" && fields[2].optional
+    let .Item { of } = fields[1].kind else { assert false; return }
+    assert of.label == "code" && of.layers == ["app.shops.Shops", "app.shelves.Shelves"]
+    assert of.rows.len() == 3 && of.rows[1].contains("(id, name, owner_id, revision) VALUES ('shops-1', 'Some shops', 'users-1', 1)")
+    assert columns_of("shops", "nothing here") is .None
+    assert refusal_of(["name", "shelf:shelves"]).contains("Unknown kind \"shelves\"")
 }
