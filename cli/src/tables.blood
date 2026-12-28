@@ -1,0 +1,143 @@
+namespace cli
+
+/// A column of a table, and the table it points at, if any.
+pub struct Column { pub name: str, pub kind: str, pub needed: bool, pub of: Option<str> }
+
+/// A table whose items another feature can point at.
+pub struct Table {
+    pub name: str,
+    /// The column people recognise an item by.
+    pub label: str,
+    /// The live topic that tells of changes.
+    pub topic: str,
+    /// The layers a test needs to have the table, and what puts one item in it.
+    pub layers: Vec<str>,
+    pub rows: Vec<str>,
+}
+
+/// The id of the item a generated test points at.
+priv fn sample_id(t: Table) -> str { "${t.name}-1" }
+
+/// The columns of the table `name` as `text` creates it, written one to a line as `venra make feature` does.
+pub fn columns_of(name: str, text: str) -> Option<Vec<Column>> {
+    let parts = text.split("CREATE TABLE \"$name\" (\n")
+    if parts.len() < 2 { return .None }
+    let out: Vec<Column> = []
+    for line in parts[1].lines() {
+        if line.starts_with(")") { break }
+        let words = [word.clone() for word in std.text.trim(line).split(" ") if word.len() > 0]
+        if words.len() < 2 { continue }
+        let after = line.split("REFERENCES \"")
+        out.push(Column {
+            name: words[0].clone(),
+            kind: std.text.strip_suffix(words[1], ",") ?? words[1].clone(),
+            needed: line.contains("NOT NULL") || line.contains("PRIMARY KEY"),
+            of: if after.len() > 1 { .Some(after[1].split("\"")[0].clone()) } else { .None },
+        })
+    }
+    .Some(out)
+}
+
+/// The accounts, which the framework keeps.
+priv fn accounts_table() -> Table {
+    Table {
+        name: "users",
+        label: "name",
+        topic: "users.changed",
+        layers: [],
+        rows: ["INSERT INTO users (id, name, email, password, created_at, updated_at) VALUES ('users-1', 'Someone', 'someone@example.com', '', 1, 1)"],
+    }
+}
+
+/// The tables in `found`, each a name, a layer and columns, once the tables they point at are known themselves.
+pub fn linked_tables(found: [(str, str, Vec<Column>)]) -> Vec<Table> {
+    let out: Vec<Table> = [accounts_table()]
+    // Every round can add tables that point at those of the round before.
+    for _ in 0..found.len {
+        for f in found {
+            if out.any({ t => t.name == f.0 }) { continue }
+            if linked(f.0, f.1, f.2, out) is .Some(table) { out.push(table.clone()) }
+        }
+    }
+    out
+}
+
+priv fn linked(name: str, layer: str, columns: [Column], known: [Table]) -> Option<Table> {
+    let table = Table { name: name.clone(), label: "", topic: "${std.text.replace(name, "_", "-")}.changed", layers: [], rows: [] }
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    for column in columns {
+        let value = if column.name == "id" { "'${sample_id(table)}'" } else if column.kind == "TEXT" { "'Some $name'" } else { "1" }
+        if column.of is .Some(other) {
+            let at = known.find_index({ t => t.name == other }) ?? { return .None }
+            for l in known[at].layers { if !table.layers.contains(l) { table.layers.push(l.clone()) } }
+            for r in known[at].rows { if !table.rows.contains(r) { table.rows.push(r.clone()) } }
+            value = "'${sample_id(known[at])}'"
+        } else if table.label.is_empty() && column.name != "id" && column.kind == "TEXT" && column.needed { table.label = column.name.clone() }
+        if column.needed {
+            names.push(column.name.clone())
+            values.push(value)
+        }
+    }
+    if table.label.is_empty() { return .None }
+    table.layers.push(layer.clone())
+    table.rows.push("INSERT INTO \\\"$name\\\" (${std.text.join(names, ", ")}) VALUES (${std.text.join(values, ", ")})")
+    .Some(table)
+}
+
+/// What fields for items of other features add to the templates.
+priv struct Links {
+    code: str = "",
+    list_params: str = "",
+    list_args: str = "",
+    form_params: str = "",
+    form_args: str = "",
+    topics: str = "",
+    layers: str = "",
+    rows: str = "",
+}
+
+priv const LINK: str = r#"
+/// The {{things}} to choose from.
+priv fn {{thing}}_choices() -> Vec<Choice> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, {{label}} AS name FROM \"{{table}}\" ORDER BY {{label}} COLLATE NOCASE, id".query_as<Choice>()?
+}
+
+/// The names of the {{things}} these items have, by id.
+priv fn {{thing}}_names(items: [Item]) -> Map<str, str> needs { sql.Db } fails { sql.Error } {
+    let names: Map<str, str> = Map.new()
+    let ids = {{ids}}
+    if ids.len() == 0 { return names }
+    for found in sql"SELECT id, {{label}} AS name FROM \"{{table}}\" WHERE id IN ${sql.list(ids)}".query_as<Choice>()? { names.insert(found.id.clone(), found.name.clone()) }
+    names
+}
+"#
+
+priv fn links_of(fields: [Field]) -> Links {
+    let out = Links {}
+    let layers: Vec<str> = []
+    let rows: Vec<str> = []
+    let topics: Vec<str> = []
+    for f in fields {
+        let .Item { of } = f.kind else { continue }
+        let name = thing(f)
+        if out.code.is_empty() { out.code.push("\n/// An item of another feature, as people choose it.\n@derive(sql.Row)\npriv struct Choice { id: str, name: str }\n") }
+        let ids = if f.optional { "[item.${f.name}.clone() ?? \"\" for item in items]" } else { "[item.${f.name}.clone() for item in items]" }
+        let code = LINK.clone()
+        for piece in [("{{things}}", std.text.replace(of.name, "_", " ")), ("{{thing}}", name.clone()), ("{{label}}", of.label.clone()), ("{{table}}", of.name.clone()), ("{{ids}}", ids)] {
+            code = std.text.replace(code, piece.0, piece.1)
+        }
+        out.code.push(code)
+        out.list_params.push(", ${name}_names: Map<str, str>")
+        out.list_args.push(", ${name}_names(found.items)?")
+        out.form_params.push(", ${name}_choices: [Choice]")
+        out.form_args.push(", ${name}_choices()?")
+        if !topics.contains(of.topic) { topics.push(of.topic.clone()) }
+        for l in of.layers { if !layers.contains(l) { layers.push(l.clone()) } }
+        for r in of.rows { if !rows.contains(r) { rows.push(r.clone()) } }
+    }
+    for t in topics { out.topics.push(" $t") }
+    for l in layers { out.layers.push("        $l,\n") }
+    for r in rows { out.rows.push("        let _ = sql\"$r\".exec()?\n") }
+    out
+}
