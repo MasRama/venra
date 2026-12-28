@@ -270,7 +270,8 @@ pub layer Runtime.Live(settings: Config, vars: Vars): Runtime
         try { std.sys.Random.bytes(count)? } catch { _ => fail trouble("The system gave no random bytes") }
     }
     fn log(level: i64, message: str, fields: str) {
-        if level < settings.log_level || settings.mode == .Test { return }
+        // A test shows only what went wrong.
+        if level < (if settings.mode == .Test { 50 } else { settings.log_level }) { return }
         std.sys.Stdio.write_out(log_line(settings, level, message, fields, std.sys.Clock.wall())) ?? ()
     }
 

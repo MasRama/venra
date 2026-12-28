@@ -64,7 +64,7 @@ priv fn known_tables() -> Vec<Table> needs { std.sys.Fs } fails { Problem, std.s
         let text = std.sys.Fs.read_text("src/${entry.name}") ?? { fail problem("Cannot read src/${entry.name}.") }
         if columns_of(name, text) is .Some(columns) { found.push((name.clone(), "app.$name.${pascal(std.text.replace(name, "_", "-"))}", columns.clone())) }
     }
-    linked_tables(found)
+    linked_tables(found, (std.sys.Fs.read_text("src/accounts.blood") ?? "").contains("pub layer Accounts"))
 }
 
 /// `layout` with `link` added at the end of its first `<nav>`, or nothing when it has none.

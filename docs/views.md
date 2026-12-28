@@ -250,6 +250,20 @@ In a part that `data-reveal` names, `data-value="secret"` shows `secret` from th
 
 A checkbox without a `value` sends `true` or `false`. A form with `enctype="multipart/form-data"` sends files. The other fields go with them, and `c.input()` reads them as usual.
 
+### Misspelled names
+
+The compiler cannot see that `data-error="titel"` belongs to no field, because a page is put together from several views and features. So the application reads each page before it sends it, during development and in tests. A name that leads nowhere is answered with an error that lists the names there are:
+
+```
+data-error="titel": its form has no field with this name. There are: title, body
+data-live="note.changed": no feature declares this topic. There are: notes.changed
+action="/api/nots": no feature declares the route POST /api/nots
+```
+
+It checks `data-error` and `data-match` against the fields of their form, `data-into` and `data-reveal` against the ids of the page, `data-live` against the topics, and `action` and `data-editing` against the routes with their method. A `GET` form is left alone. In production nothing is checked and no page is refused.
+
+A test that opens a page finds these mistakes, so open every page in one. The features whose routes and topics the page names have to be in its `provide`.
+
 ## Live parts
 
 ```html

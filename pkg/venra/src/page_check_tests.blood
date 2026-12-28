@@ -1,0 +1,44 @@
+namespace venra
+
+priv fn small_app() -> App {
+    let app = App {}
+    app.begin("notes")
+    app.put("/api/notes/{id}", "update", .Public)
+    app.post("/api/notes", "create", .Public)
+    app.topic("notes.changed", .Some(.Public))
+    app
+}
+
+test "a page whose names fit has no mistakes" {
+    let app = small_app()
+    for html in [
+        "<form action=\"/api/notes/a%20b\" method=\"post\" data-method=\"put\"><input name=\"title\"><p data-error=\"title\"></p><p data-error></p></form>",
+        "<form method='post' action='/api/notes?x=1' ><input name=\"tags[]\"><p data-error=tags></p></form><p data-error=\"elsewhere\"></p>",
+        "<form id=\"f\" action=\"/api/notes\" method=\"post\"><p data-error=\"late\"></p></form><select form=\"f\" name=\"late\"></select>",
+        "<ul id=\"list\" data-live=\"notes.changed\"></ul><a href=\"?page=2\" data-into=\"list\">2</a>",
+        "<!-- <form action=\"/api/no\" method=\"post\"> --><script>'<p data-live=\"no\">'</script><form action=\"https://other.example/\" method=\"post\"></form>",
+        "<!doctype html><br/>1 < 2 <", "<", "<a", "<a href=\"", "<a href=", "<!--", "<script>", "",
+    ] {
+        let wrong = page_mistakes(html, app)
+        if wrong.len() > 0 { assert "$html: ${wrong[0]}" == "" }
+    }
+}
+
+test "names that lead nowhere are mistakes" {
+    let app = small_app()
+    let cases = [
+        ("<form action=\"/api/notes\" method=\"post\"><input name=\"title\"><p data-error=\"titel\"></p></form>", "data-error=\"titel\": its form has no field with this name. There are: title"),
+        ("<form action=\"/api/notes\" method=\"post\"><input name=\"title\"></form><form action=\"/api/notes\" method=\"post\"><p data-error=\"title\"></p></form>", "There are: none"),
+        ("<form action=\"/api/nots\" method=\"post\"></form>", "no feature declares the route POST /api/nots"),
+        ("<form action=\"/api/notes/7\" method=\"post\"></form>", "no feature declares the route POST /api/notes/7"),
+        ("<section data-live=\"notes.changed note.changed\"></section>", "data-live=\"note.changed\": no feature declares this topic. There are: notes.changed"),
+        ("<ul id=\"list\"></ul><a data-into=\"lst\"></a>", "data-into=\"lst\": nothing on this page has this id"),
+        ("<form action=\"/api/notes\" method=\"post\" data-reveal=\"codes\"></form>", "data-reveal=\"codes\": nothing"),
+        ("<main data-editing=\"/api/notes/7/editing\"></main>", "no feature declares the route PUT /api/notes/7/editing"),
+        ("<form action=\"/api/notes\" method=\"post\"><input data-match=\"pasword\"><input name=\"password\"></form>", "data-match=\"pasword\": its form"),
+    ]
+    for c in cases {
+        let wrong = page_mistakes(c.0, app)
+        if wrong.len() != 1 || !wrong[0].contains(c.1) { assert "${c.0}: ${std.text.join(wrong, " | ")}" == c.1 }
+    }
+}

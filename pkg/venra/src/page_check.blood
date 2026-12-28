@@ -1,0 +1,156 @@
+namespace venra
+
+/// An opening tag of a page, or the end of a form. Attributes without a value have an empty one.
+priv struct PageTag { name: str, attrs: Vec<(str, str)> }
+
+/// The value of an attribute, unless it is absent or empty.
+priv fn PageTag.value(t: PageTag, name: str) -> Option<str> {
+    for a in t.attrs { if a.0 == name && a.1.len() > 0 { return .Some(a.1.clone()) } }
+    .None
+}
+
+priv fn PageTag.words(t: PageTag, name: str) -> Vec<str> {
+    [w.clone() for w in (t.value(name) ?? "").split(" ") if w.len() > 0]
+}
+
+/// Where `what` next stands in `html` from `at` on, or the end.
+priv fn next_at(html: str, at: u64, what: str) -> u64 {
+    let rest: view str = html[at..]
+    at + (std.text.find(rest, what) ?? rest.len())
+}
+
+priv fn piece(html: str, from: u64, to: u64) -> str {
+    let kept: view str = html[from..to]
+    kept.to_owned()
+}
+
+priv fn is_space(b: u8) -> bool { b == 32 || (b >= 9 && b <= 13) }
+
+/// The opening tags of a page, and where each form ends.
+priv fn tags_of(html: str) -> Vec<PageTag> {
+    let b: [u8] = html
+    let tags: Vec<PageTag> = []
+    let at = next_at(html, 0, "<")
+    while at + 1 < b.len {
+        if b[at + 1] == 33 {
+            at = if html[at..].starts_with("<!--") { next_at(html, at, "-->") } else { at + 1 }
+            at = next_at(html, at, "<")
+            continue
+        }
+        let start = at + 1
+        at = start
+        while at < b.len && !is_space(b[at]) && b[at] != 62 && (b[at] != 47 || at == start) { at = at + 1 }
+        let tag = PageTag { name: std.text.ascii_lower_str(piece(html, start, at)), attrs: [] }
+        while at < b.len && b[at] != 62 {
+            if is_space(b[at]) || b[at] == 47 {
+                at = at + 1
+                continue
+            }
+            let from = at
+            while at < b.len && !is_space(b[at]) && b[at] != 61 && b[at] != 62 && b[at] != 47 { at = at + 1 }
+            let name = piece(html, from, at)
+            let value = ""
+            if at + 1 < b.len && b[at] == 61 {
+                let quote = b[at + 1]
+                if quote == 34 || quote == 39 {
+                    let end = next_at(html, at + 2, if quote == 34 { "\"" } else { "'" })
+                    value = unescaped(piece(html, at + 2, end))
+                    at = end + 1
+                } else {
+                    let begin = at + 1
+                    at = begin
+                    while at < b.len && !is_space(b[at]) && b[at] != 62 { at = at + 1 }
+                    value = piece(html, begin, at)
+                }
+            }
+            if at == from { at = at + 1 }
+            tag.attrs.push((name, value))
+        }
+        // What stands in these is no HTML.
+        if tag.name == "script" || tag.name == "style" { at = next_at(html, std.num.min(at, b.len), "</${tag.name}") }
+        if tag.name == "/form" || !tag.name.starts_with("/") { tags.push(move tag) }
+        at = next_at(html, std.num.min(at, b.len), "<")
+    }
+    tags
+}
+
+priv fn unescaped(text: str) -> str {
+    let out = text.clone()
+    for pair in [("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")] { out = std.text.replace(out, pair.0, pair.1) }
+    out
+}
+
+/// Whether a request for `path` reaches a route declared as `pattern`, such as `/notes/{id}`.
+priv fn fits(pattern: str, path: str) -> bool {
+    let wanted = pattern.split("/")
+    let given = path.split("/")
+    for i in 0..wanted.len() {
+        let w = wanted[i]
+        if w.starts_with("{") && w.contains("*") { return given.len() > i }
+        if i >= given.len() || (w != given[i] && !(w.starts_with("{") && given[i].len() > 0)) { return false }
+    }
+    wanted.len() == given.len()
+}
+
+/// A form of a page while it is read.
+priv struct PageForm { id: str, fields: Vec<str> = [], errors: Vec<str> = [], matches: Vec<str> = [] }
+
+priv fn without_list(name: str) -> str { std.text.strip_suffix(name, "[]") ?? name.clone() }
+
+priv fn among(names: Vec<str>) -> str { if names.len() == 0 { "none" } else { std.text.join(names, ", ") } }
+
+/// What `/venra.js` would look for in vain on this page: names that the compiler cannot check, because views from
+/// several files and the routes of several features come together in a page.
+priv fn page_mistakes(html: str, app: App) -> Vec<str> {
+    let wrong: Vec<str> = []
+    let forms: Vec<PageForm> = []
+    let open = false
+    let ids: Vec<str> = []
+    let looked: Vec<(str, str)> = []
+    let topics = [t.name.clone() for t in app.topics]
+    let calls: Vec<(str, str, str)> = []
+    let inputs: Vec<str> = ["input", "select", "textarea", "button", "output"]
+    let elsewhere: Vec<(str, str)> = []
+    for tag in tags_of(html) {
+        if tag.name == "/form" {
+            open = false
+            continue
+        }
+        if tag.value("id") is .Some(id) { ids.push(id) }
+        for name in ["data-into", "data-reveal"] { for id in tag.words(name) { looked.push((name.clone(), id.clone())) } }
+        for topic in tag.words("data-live") {
+            if !topics.contains(topic) { wrong.push("data-live=\"$topic\": no feature declares this topic. There are: ${among(topics)}") }
+        }
+        if tag.value("data-editing") is .Some(path) { calls.push(("data-editing", "PUT", path)) }
+        if tag.name == "form" {
+            open = true
+            forms.push(PageForm { id: tag.value("id") ?? "" })
+            let method = std.text.ascii_upper_str(tag.value("data-method") ?? tag.value("method") ?? "get")
+            if tag.value("action") is .Some(path) { if method != "GET" { calls.push(("action", method, path)) } }
+        }
+        let field: Option<str> = if inputs.contains(tag.name) { tag.value("name") } else { .None }
+        if tag.value("form") is .Some(id) { if field is .Some(name) { elsewhere.push((id, without_list(name))) } }
+        else if open {
+            let last = forms.len() - 1
+            if field is .Some(name) { if !forms[last].fields.contains(without_list(name)) { forms[last].fields.push(without_list(name)) } }
+            if tag.value("data-error") is .Some(name) { forms[last].errors.push(name) }
+            if tag.value("data-match") is .Some(name) { forms[last].matches.push(name) }
+        }
+    }
+    for l in looked { if !ids.contains(l.1) { wrong.push("${l.0}=\"${l.1}\": nothing on this page has this id") } }
+    for call in calls {
+        let path = call.2.split("?")[0].split("#")[0].clone()
+        if !path.starts_with("/") || path.starts_with("//") { continue }
+        if !app.routes.any({ r => method_word(r.method) == call.1 && fits(r.path, path) }) {
+            wrong.push("${call.0}=\"${call.2}\": no feature declares the route ${call.1} $path")
+        }
+    }
+    for form in forms {
+        let fields = form.fields.clone()
+        for e in elsewhere { if form.id.len() > 0 && e.0 == form.id { fields.push(e.1.clone()) } }
+        for (kind, names) in [("data-error", form.errors.clone()), ("data-match", form.matches.clone())] {
+            for name in names { if !fields.contains(name) { wrong.push("$kind=\"$name\": its form has no field with this name. There are: ${among(fields)}") } }
+        }
+    }
+    wrong
+}

@@ -8,7 +8,7 @@ pub struct Table {
     pub name: str,
     /// The column people recognise an item by.
     pub label: str,
-    /// The live topic that tells of changes.
+    /// The live topic that tells of changes. Empty when no feature declares one.
     pub topic: str,
     /// The layers a test needs to have the table, and what puts one item in it.
     pub layers: Vec<str>,
@@ -38,20 +38,20 @@ pub fn columns_of(name: str, text: str) -> Option<Vec<Column>> {
     .Some(out)
 }
 
-/// The accounts, which the framework keeps.
-priv fn accounts_table() -> Table {
+/// The accounts, which the framework keeps. `managed` tells that the application has the pages of `venra make accounts`.
+priv fn accounts_table(managed: bool) -> Table {
     Table {
         name: "users",
         label: "name",
-        topic: "users.changed",
-        layers: [],
+        topic: if managed { "users.changed" } else { "" },
+        layers: if managed { ["app.accounts.Accounts"] } else { [] },
         rows: ["INSERT INTO users (id, name, email, password, created_at, updated_at) VALUES ('users-1', 'Someone', 'someone@example.com', '', 1, 1)"],
     }
 }
 
 /// The tables in `found`, each a name, a layer and columns, once the tables they point at are known themselves.
-pub fn linked_tables(found: [(str, str, Vec<Column>)]) -> Vec<Table> {
-    let out: Vec<Table> = [accounts_table()]
+pub fn linked_tables(found: [(str, str, Vec<Column>)], managed: bool) -> Vec<Table> {
+    let out: Vec<Table> = [accounts_table(managed)]
     // Every round can add tables that point at those of the round before.
     for _ in 0..found.len {
         for f in found {
@@ -132,7 +132,7 @@ priv fn links_of(fields: [Field]) -> Links {
         out.list_args.push(", ${name}_names(found.items)?")
         out.form_params.push(", ${name}_choices: [Choice]")
         out.form_args.push(", ${name}_choices()?")
-        if !topics.contains(of.topic) { topics.push(of.topic.clone()) }
+        if of.topic.len() > 0 && !topics.contains(of.topic) { topics.push(of.topic.clone()) }
         for l in of.layers { if !layers.contains(l) { layers.push(l.clone()) } }
         for r in of.rows { if !rows.contains(r) { rows.push(r.clone()) } }
     }
