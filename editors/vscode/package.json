@@ -78,7 +78,7 @@
   },
   "devDependencies": {
     "@vscode/vsce": "4.1.1",
-    "tm-grammars": "1.34.3",
+    "tm-grammars": "1.34.6",
     "vscode-oniguruma": "2.0.1",
     "vscode-textmate": "9.4.1"
   }
